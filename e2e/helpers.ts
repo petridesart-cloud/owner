@@ -26,6 +26,9 @@ export async function signIn(page: Page, email: string, next = "/", password = "
 
 /** The studio signs in on the same page and lands in the studio. */
 export async function adminSignIn(page: Page, email: string, password: string) {
+  // The suite signs in as the studio more than 10 times in 15 minutes; locally, start each from a clean per-email
+  // count (the limit itself is tested in tests/engine.test.ts).
+  if (!process.env.E2E_BASE_URL) await serviceDb().from("rate_events").delete().eq("kind", "signin");
   await signIn(page, email, "/", password);
   await expect(page).toHaveURL(/\/admin/);
 }

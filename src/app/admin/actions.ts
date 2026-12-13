@@ -329,7 +329,7 @@ export async function adjustLot(profileId: string, _: ActionResult, form: FormDa
     n = Math.round((Date.parse(`${to}T12:00:00Z`) - Date.parse(`${date}T12:00:00Z`)) / 86_400_000) + 1;
   }
   const reason = String(form.get("reason") ?? "").trim();
-  if (!["extend", "freeze", "end", "add", "remove"].includes(action) || !/^[0-9a-f-]{36}$/.test(lot)) return { ok: false, error: "Choose a package and what to change." };
+  if (!["extend", "freeze", "end", "end_now", "add", "remove"].includes(action) || !/^[0-9a-f-]{36}$/.test(lot)) return { ok: false, error: "Choose a package and what to change." };
   const { data: owned } = await db().from("credit_lots").select("id").eq("id", lot).eq("profile_id", profileId).maybeSingle();
   if (!owned) return { ok: false, error: "Choose one of this client's packages." };
   const { error } = await db().rpc("admin_adjust_lot", {
@@ -340,9 +340,29 @@ export async function adjustLot(profileId: string, _: ActionResult, form: FormDa
   revalidatePath(`/admin/clients/${profileId}`);
   const done: Record<string, string> = {
     extend: `Extended by ${n} day${n === 1 ? "" : "s"}.`, freeze: `Frozen for ${n} day${n === 1 ? "" : "s"}: no bookings with this package in those days, and the end date moved by the same.`,
-    end: "The package now ends on that date.", add: `Added ${n} class${n === 1 ? "" : "es"}.`, remove: `Removed ${n} class${n === 1 ? "" : "es"}.`,
+    end: "The package now ends on that date.", end_now: "The package has ended. Any classes left in it expired, and it's in their history.", add: `Added ${n} class${n === 1 ? "" : "es"}.`, remove: `Removed ${n} class${n === 1 ? "" : "es"}.`,
   };
   return { ok: true, message: done[action] };
+}
+
+/**
+ * Her note (13 Dec): void a package approved by mistake or created wrongly. It disappears from the client's
+ * account, stays in the studio's history as "Voided", and with "no payment received" its payment is cancelled too.
+ * The class ledger is never deleted (her accounting record), so voiding is how a package is removed.
+ */
+export async function voidLot(profileId: string, _: ActionResult, form: FormData): Promise<ActionResult> {
+  const viewer = await admin("void_lot", { profileId, lot: form.get("lot") });
+  const lot = String(form.get("lot") ?? "");
+  const reason = String(form.get("reason") ?? "").trim();
+  const cancelPayment = form.get("cancel_payment") === "on";
+  if (!/^[0-9a-f-]{36}$/.test(lot)) return { ok: false, error: "Choose a package." };
+  const { data: owned } = await db().from("credit_lots").select("id").eq("id", lot).eq("profile_id", profileId).maybeSingle();
+  if (!owned) return { ok: false, error: "Choose one of this client's packages." };
+  const { error } = await db().rpc("admin_void_lot", { p_lot: lot, p_reason: reason, p_cancel_payment: cancelPayment, p_actor: viewer.profile.id });
+  if (error) return { ok: false, error: error.message in ERROR_KEYS ? friendlyError(error) : "Couldn't void the package." };
+  revalidatePath(`/admin/clients/${profileId}`);
+  revalidatePath("/admin", "layout");
+  return { ok: true, message: cancelPayment ? "Voided, and its payment cancelled. The client no longer sees this package." : "Voided. The client no longer sees this package; its payment stays recorded." };
 }
 
 /** Her own happy-birthday email, one client at a time. */

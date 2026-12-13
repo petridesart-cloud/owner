@@ -12,7 +12,7 @@ import { PHOTO_CONSENT, type PhotoConsent } from "@/lib/photo-consent";
 import { ageOn } from "@/lib/profile";
 import { eur } from "@/lib/money";
 import { STATUS_LABEL, clientHistory, tally, type Group } from "@/lib/client-history";
-import { adjustLot, changeMembershipProduct, clearanceReceived, eraseClient, giveClasses, giveReward, sendBirthday, setCodeActive, setStudent, updateClient } from "../../actions";
+import { adjustLot, changeMembershipProduct, clearanceReceived, eraseClient, giveClasses, giveReward, sendBirthday, setCodeActive, setStudent, updateClient, voidLot } from "../../actions";
 import { DiscountForm } from "../DiscountForm";
 import { discountLabel, targetsLabel, type DiscountKind } from "@/lib/discount";
 import { MarkPaid, MembershipControls, RenewButtons } from "../../PaymentButtons";
@@ -81,7 +81,7 @@ export default async function ClientPage({ params }: { params: Promise<{ id: str
   const current = groups.filter((g) => g.current);
   const labels = await kindLabels();
   const showKinds = Object.keys(totals.packages).filter((k) => k === "reformer" || k === "mat" || totals.packages[k] + totals.attended[k] + totals.noShows[k] > 0);
-  const lots = groups.filter((g) => g.total != null && (g.current || (g.endsAt ?? "") > new Date(nowMs() - 60 * 86_400_000).toISOString()));
+  const lots = groups.filter((g) => g.total != null && !g.voided && (g.current || (g.endsAt ?? "") > new Date(nowMs() - 60 * 86_400_000).toISOString()));
   const birthday = isBirthday(c.date_of_birth, todayKey());
   const first = c.first_name ?? c.full_name?.split(" ")[0] ?? "";
   const pending = (payments ?? []).filter((p) => p.status === "pending");
@@ -208,8 +208,8 @@ export default async function ClientPage({ params }: { params: Promise<{ id: str
       <section className="card px-5 py-4">
         <h2 className="display mb-3 text-[0.95rem]">Adjust package</h2>
         <AdjustPackage
-          lots={lots.map((g) => ({ id: g.key, label: `${g.title} · ${g.remaining}/${g.total} left${g.endsAt ? ` · ends ${dotDate(lastDay(g.endsAt))}` : ""}` }))}
-          adjustLot={adjustLot.bind(null, id)} giveClasses={giveClasses.bind(null, id)} kinds={(await getKinds()).map(({ key, label }) => ({ key, label }))} />
+          lots={lots.map((g) => ({ id: g.key, finished: !!g.finished, label: `${g.title} · ${g.finished ? "finished" : `${g.remaining}/${g.total} left`}${g.endsAt ? ` · ends ${dotDate(lastDay(g.endsAt))}` : ""}` }))}
+          adjustLot={adjustLot.bind(null, id)} giveClasses={giveClasses.bind(null, id)} voidLot={voidLot.bind(null, id)} kinds={(await getKinds()).map(({ key, label }) => ({ key, label }))} />
       </section>
 
       <section className="card px-5 py-4">
@@ -264,12 +264,13 @@ export default async function ClientPage({ params }: { params: Promise<{ id: str
                 <summary className="flex min-h-14 cursor-pointer list-none items-center justify-between gap-3 px-5 py-2.5 hover:bg-lilac-50 [&::-webkit-details-marker]:hidden">
                   <span className="min-w-0">
                     <span className="block font-medium text-ink">{g.title}</span>
-                    <span className="block text-xs text-ink-soft">{g.total != null ? period(g) : g.classes[0] ? dotDate(g.classes[0].startsAt) : ""}{g.current ? " · current" : ""}</span>
+                    <span className="block text-xs text-ink-soft">{g.total != null ? period(g) : g.classes[0] ? dotDate(g.classes[0].startsAt) : ""}{g.voided ? " · voided" : g.current ? " · current" : g.finished ? " · finished" : ""}</span>
                   </span>
                   <ChevronDown aria-hidden size={16} className="shrink-0 text-ink-soft transition group-open/h:rotate-180" />
                 </summary>
                 <div className="space-y-2 bg-paper/60 px-5 pb-4 pt-1">
                   <p className="text-xs text-ink-soft">{paidLine(g)}{g.total != null ? ` · ${g.total} classes · ${period(g)}` : ""}</p>
+                  {g.voided && <p className="text-xs font-medium text-burgundy">Voided {dotDate(g.voided.at)}{g.voided.reason ? `: ${g.voided.reason}` : ""}. The client no longer sees it.</p>}
                   <Summary g={g} />
                   <ul className="divide-y divide-line rounded-2xl border border-line bg-white text-sm">
                     {g.classes.map((r) => (

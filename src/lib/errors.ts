@@ -45,6 +45,9 @@ const MESSAGES: Record<string, string> = {
   booked_after: "They're booked into classes after that date with this package. Cancel those first.",
   bad_credits: "Enter between 1 and 50 classes.",
   not_enough_credits: "They don't have that many classes left in this package.",
+  package_completed: "This package is finished (every class is used), so it stays as it is. To give classes back, use “Give classes with their own end date”.",
+  package_voided: "This package was voided, so it can't be changed.",
+  has_upcoming: "They still have classes booked with this package. Remove them from those classes first.",
   // Everything else the database can refuse (A-054: every raise code has words).
   online_payments_off: "Online payment isn't available yet. Reserve and pay at the studio.",
   bad_mode: "That way of booking isn't available here. Please refresh the page.",

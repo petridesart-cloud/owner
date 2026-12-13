@@ -56,3 +56,34 @@ test("the studio edits a past event's text from Past events, and Previous events
   await page.goto("/events");
   await expect(page.getByText("Calm water and a golden sky. Thank you all!")).toBeVisible();
 });
+
+// Her notes (13 Dec): void a package approved by mistake (and its payment); end a package now.
+test("the studio voids a package approved by mistake and ends another one now", async ({ page }) => {
+  const db = serviceDb();
+  const { data: p } = await db.from("profiles").insert({ full_name: "Vera Void", email: uniqueEmail("void"), phone: "+357 99 777111", onboarded_at: new Date().toISOString() }).select("id").single();
+  const product = (await db.from("products").select("id, name").eq("tag", "package").eq("credit_kind", "mat").eq("active", true).order("sort_order").limit(1).single()).data!;
+  const pay = (await db.from("payments").insert({ profile_id: p!.id, provider: "offline", amount_cents: 5000, purpose: "pack", product_id: product.id, description: product.name, status: "pending" }).select("id").single()).data!.id;
+  await db.rpc("confirm_payment", { p_payment: pay, p_method: "cash" });
+  await db.rpc("grant_lot", { p_profile: p!.id, p_kind: "reformer", p_credits: 4, p_expires: null as unknown as string, p_note: "Reformer · 4 classes · 1 month", p_validity_days: 30 });
+
+  await adminSignIn(page, process.env.E2E_ADMIN_EMAIL ?? "studio@example.com", process.env.E2E_ADMIN_CODE ?? "24681357");
+  await page.goto(`/admin/clients/${p!.id}`);
+  const adjust = page.locator("section", { has: page.getByRole("heading", { name: "Adjust package" }) });
+  await adjust.getByLabel("What do you want to do?").selectOption("void");
+  const lotValue = await adjust.getByLabel("Package").locator("option", { hasText: product.name }).getAttribute("value");
+  await adjust.getByLabel("Package").selectOption(lotValue!);
+  await adjust.getByLabel("Reason (kept in their history)").fill("Approved by mistake");
+  page.once("dialog", (d) => d.accept());
+  await adjust.getByRole("button", { name: "Void this package" }).click();
+  await expect(page.getByText(/Voided, and its payment cancelled/)).toBeVisible();
+  expect((await db.from("payments").select("status").eq("id", pay).single()).data!.status).toBe("cancelled");
+
+  await adjust.getByLabel("What do you want to do?").selectOption("end_now");
+  await adjust.getByLabel("Reason (kept in their history)").fill("Stopped coming");
+  page.once("dialog", (d) => d.accept());
+  await adjust.getByRole("button", { name: "End this package now" }).click();
+  await expect(page.getByText(/The package has ended/)).toBeVisible();
+  const lots = (await db.from("credit_lots").select("remaining, voided_at").eq("profile_id", p!.id)).data!;
+  expect(lots.every((l) => l.remaining === 0)).toBe(true);
+  expect(lots.filter((l) => l.voided_at).length).toBe(1);
+});

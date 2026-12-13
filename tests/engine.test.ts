@@ -1817,3 +1817,108 @@ describe("WP9: one-query answers (A-050, A-051, A-022)", () => {
     assert.ok((active.data as unknown as string[]).includes(p));
   });
 });
+
+// ---------------------------------------------------------------------------
+// Her notes, 13 Dec: finished packages are locked; end a package now; void one approved by mistake.
+// ---------------------------------------------------------------------------
+describe("package controls (13 Dec)", () => {
+  const D = 86_400_000;
+  const pg = postgres(env.DATABASE_URL || "postgresql://postgres:postgres@127.0.0.1:54322/postgres", { max: 1, onnotice: () => {} });
+  after(() => pg.end());
+  const bid = (r: { data: unknown }) => (r.data as { booking_id: string }).booking_id;
+  const lot = async (id: string) => (await db.from("credit_lots").select("total, remaining, expires_at, voided_at").eq("id", id).single()).data!;
+  /** Packages counted from the first class, like the ones she sells. */
+  const pack = async (p: string, n: number) => (await db.rpc("grant_lot", { p_profile: p, p_kind: "reformer", p_credits: n, p_expires: null as unknown as string, p_note: "test pack", p_validity_days: 30 })).data as string;
+  const adjust = (l: string, action: string, extra: { days?: number; date?: string; credits?: number } = {}) =>
+    db.rpc("admin_adjust_lot", { p_lot: l, p_action: action, p_days: extra.days ?? 0, p_date: (extra.date ?? null) as string, p_credits: extra.credits ?? 0, p_reason: "test", p_actor: null as unknown as string });
+  async function assertLedgerInvariant() {
+    const bad = await pg`select l.id from credit_lots l left join credit_ledger g on g.lot_id = l.id
+      group by l.id, l.remaining having l.remaining <> coalesce(sum(g.delta), 0)`;
+    assert.equal(bad.length, 0, `${bad.length} lots out of step with the ledger`);
+  }
+
+  test("her scenario: 8/8 used, new package, book and cancel: the class goes back to the new package only", async () => {
+    const p = await client("finished-old");
+    const A = await pack(p, 8);
+    for (let i = 1; i <= 8; i++) assert.ifError((await book(p, await session(i * D))).error);
+    assert.deepEqual([(await lot(A)).total, (await lot(A)).remaining], [8, 0]);
+    const B = await pack(p, 8);
+    const r = await book(p, await session(10 * D));
+    assert.ifError(r.error);
+    const debit = (await db.from("credit_ledger").select("lot_id").eq("booking_id", bid(r)).eq("entry_type", "booking_debit")).data!;
+    assert.deepEqual(debit.map((d) => d.lot_id), [B]);
+    assert.equal(((await db.rpc("cancel_booking", { p_booking: bid(r), p_profile: p })).data as { status: string }).status, "cancelled");
+    assert.deepEqual([(await lot(A)).total, (await lot(A)).remaining], [8, 0]);
+    assert.deepEqual([(await lot(B)).total, (await lot(B)).remaining], [8, 8]);
+    await assertLedgerInvariant();
+  });
+
+  test("a class cancelled in time goes back to the package it came from, even with a newer package", async () => {
+    const p = await client("exact-lot");
+    const A = await pack(p, 2);
+    const first = await book(p, await session(2 * D));
+    assert.ifError((await book(p, await session(3 * D))).error);
+    const B = await pack(p, 4);
+    assert.ifError((await db.rpc("cancel_booking", { p_booking: bid(first), p_profile: p })).error);
+    assert.equal((await lot(A)).remaining, 1); // back where it was taken from: A still has a class to come
+    assert.equal((await lot(B)).remaining, 4);
+    await assertLedgerInvariant();
+  });
+
+  test("a finished package can't get classes back: not by Add, nor by any other write", async () => {
+    const p = await client("finished-lock");
+    const A = await pack(p, 1);
+    const s = await session(2 * D);
+    assert.ifError((await book(p, s)).error);
+    // While its class is still to come it isn't finished: the studio can still add to it.
+    assert.equal((await db.rpc("lot_is_finished", { p_lot: A })).data, false);
+    // The class is over: the package is finished.
+    await db.from("class_sessions").update({ starts_at: iso(-2 * H), ends_at: iso(-1 * H) }).eq("id", s);
+    assert.equal((await db.rpc("lot_is_finished", { p_lot: A })).data, true);
+    assert.equal((await adjust(A, "add", { credits: 1 })).error?.message, "package_completed");
+    const direct = await db.from("credit_lots").update({ remaining: 1 }).eq("id", A);
+    assert.match(direct.error?.message ?? "", /package_completed/);
+    assert.deepEqual([(await lot(A)).total, (await lot(A)).remaining], [1, 0]);
+    await assertLedgerInvariant();
+  });
+
+  test("End now: the package ends today, classes left expire; not while classes are still booked", async () => {
+    const p = await client("end-now");
+    const A = await pack(p, 5);
+    const r = await book(p, await session(2 * D));
+    assert.equal((await adjust(A, "end_now")).error?.message, "has_upcoming");
+    assert.ifError((await db.rpc("cancel_booking", { p_booking: bid(r), p_profile: p })).error);
+    assert.ifError((await adjust(A, "end_now")).error);
+    const after = await lot(A);
+    assert.equal(after.remaining, 0);
+    assert.ok(new Date(after.expires_at!).getTime() <= Date.now());
+    assert.equal((await book(p, await session(3 * D))).error?.message, "no_credits");
+    const exp = (await db.from("credit_ledger").select("delta, entry_type").eq("lot_id", A).eq("entry_type", "expiry")).data!;
+    assert.deepEqual(exp.map((e) => e.delta), [-5]);
+    await assertLedgerInvariant();
+  });
+
+  test("Void: a package approved by mistake is voided, its payment cancelled, nothing can use or change it", async () => {
+    const p = await client("void");
+    const product = (await db.from("products").select("id").eq("tag", "package").eq("credit_kind", "reformer").eq("active", true).limit(1).single()).data!.id;
+    const pay = (await db.from("payments").insert({ profile_id: p, provider: "offline", amount_cents: 7000, purpose: "pack", product_id: product, description: "mistake", status: "pending" }).select("id").single()).data!.id;
+    const res = (await db.rpc("confirm_payment", { p_payment: pay, p_method: "cash" })).data as { lot_id: string };
+    const A = res.lot_id;
+    const keep = await pack(p, 2); // another package: untouched
+    const r = await book(p, await session(2 * D)); // debits the paid package (it expires… both unstarted: oldest first)
+    assert.ifError(r.error);
+    const usedLot = (await db.from("credit_ledger").select("lot_id").eq("booking_id", bid(r)).single()).data!.lot_id!;
+    assert.equal((await db.rpc("admin_void_lot", { p_lot: usedLot, p_reason: "approved by mistake", p_cancel_payment: true, p_actor: null as unknown as string })).error?.message, "has_upcoming");
+    assert.ifError((await db.rpc("cancel_booking", { p_booking: bid(r), p_profile: p })).error);
+    assert.ifError((await db.rpc("admin_void_lot", { p_lot: A, p_reason: "approved by mistake", p_cancel_payment: true, p_actor: null as unknown as string })).error);
+    const v = await lot(A);
+    assert.equal(v.remaining, 0);
+    assert.ok(v.voided_at);
+    assert.equal((await db.from("payments").select("status").eq("id", pay).single()).data!.status, "cancelled");
+    assert.equal((await adjust(A, "add", { credits: 1 })).error?.message, "package_voided");
+    assert.equal((await adjust(A, "extend", { days: 3 })).error?.message, "package_voided");
+    assert.equal((await db.rpc("admin_void_lot", { p_lot: A, p_reason: "again", p_cancel_payment: false, p_actor: null as unknown as string })).error?.message, "package_voided");
+    assert.equal((await lot(keep)).remaining, 2);
+    await assertLedgerInvariant();
+  });
+});

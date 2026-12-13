@@ -505,6 +505,8 @@ export type Database = {
           started_at: string | null;
           total: number;
           validity_days: number | null;
+          void_reason: string | null;
+          voided_at: string | null;
         };
         ComputedFields: never;
         Insert: {
@@ -521,6 +523,8 @@ export type Database = {
           started_at?: string | null;
           total: number;
           validity_days?: number | null;
+          void_reason?: string | null;
+          voided_at?: string | null;
         };
         Update: {
           created_at?: string;
@@ -536,6 +540,8 @@ export type Database = {
           started_at?: string | null;
           total?: number;
           validity_days?: number | null;
+          void_reason?: string | null;
+          voided_at?: string | null;
         };
         Relationships: [
           {
@@ -1786,22 +1792,22 @@ export type Database = {
     Views: {
       studio_public: {
         Row: {
-          address: string | null;
-          booking_window_days: number | null;
-          cancellation_cutoff_hours: number | null;
-          contact_email: string | null;
-          contact_phone: string | null;
-          currency: string | null;
-          id: number | null;
-          instagram_handle: string | null;
-          intro_line: string | null;
-          map_url: string | null;
-          policy_version: string | null;
-          status_banner: string | null;
-          studio_name: string | null;
-          timezone: string | null;
-          trader_name: string | null;
-          waitlist_close_minutes: number | null;
+          address: string;
+          booking_window_days: number;
+          cancellation_cutoff_hours: number;
+          contact_email: string;
+          contact_phone: string;
+          currency: string;
+          id: number;
+          instagram_handle: string;
+          intro_line: string;
+          map_url: string;
+          policy_version: string;
+          status_banner: string;
+          studio_name: string;
+          timezone: string;
+          trader_name: string;
+          waitlist_close_minutes: number;
         };
         ComputedFields: never;
         Insert: {
@@ -1857,6 +1863,10 @@ export type Database = {
           p_lot: string;
           p_reason: string;
         };
+        Returns: undefined;
+      };
+      admin_void_lot: {
+        Args: { p_actor: string; p_cancel_payment: boolean; p_lot: string; p_reason: string };
         Returns: undefined;
       };
       apply_closure: { Args: { p_closure: string }; Returns: number };
@@ -1971,6 +1981,7 @@ export type Database = {
       };
       locked_events: { Args: { p_ids: string[]; p_profile: string }; Returns: string[] };
       lot_class_range: { Args: { p_lot: string }; Returns: Record<string, unknown> };
+      lot_is_finished: { Args: { p_lot: string }; Returns: boolean };
       lot_usable_for: {
         Args: {
           p_class: string;

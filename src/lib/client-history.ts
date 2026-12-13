@@ -18,6 +18,8 @@ export type Group = {
   key: string; kind: Kind | "event"; title: string; total: number | null; remaining: number | null;
   startsAt: string | null; endsAt: string | null; paidCents: number | null; paidAt: string | null; method: string | null;
   current: boolean; classes: ClassRow[];
+  /** Every class used (none left, none to come) or voided: shown in the history, never changed (her note, 13 Dec). */
+  finished?: boolean; voided?: { at: string; reason: string | null } | null;
 };
 
 /** What happened to one booking, in her words. */
@@ -47,7 +49,7 @@ export const tally = (rows: ClassRow[]) => ({
 export async function clientHistory(profileId: string) {
   const now = new Date().toISOString();
   const [{ data: lots }, { data: ledger }, { data: bookings }, labels] = await Promise.all([
-    db().from("credit_lots").select("id, credit_kind, total, remaining, expires_at, started_at, created_at, note, payment_id, membership_id, payments(amount_cents, paid_at, method, description, products(name))")
+    db().from("credit_lots").select("id, credit_kind, total, remaining, expires_at, started_at, created_at, note, payment_id, membership_id, voided_at, void_reason, payments(amount_cents, paid_at, method, description, products(name))")
       .eq("profile_id", profileId).order("created_at", { ascending: false }),
     db().from("credit_ledger").select("lot_id, booking_id, entry_type").eq("profile_id", profileId).eq("entry_type", "booking_debit"),
     db().from("bookings").select("id, status, checked_in_at, paid_with, class_sessions(id, starts_at, title, class_types(name, kind, credit_kind)), payment:payments!bookings_payment_id_fkey(amount_cents, paid_at, method, status, products(tag, name))")
@@ -69,7 +71,9 @@ export async function clientHistory(profileId: string) {
       key: l.id, kind: l.credit_kind, title: l.payments?.products?.name ?? l.payments?.description ?? l.note ?? `${labelOf(labels, l.credit_kind)} classes`,
       total: l.total, remaining: l.remaining, startsAt: l.started_at, endsAt: l.expires_at,
       paidCents: l.payments?.amount_cents ?? null, paidAt: l.payments?.paid_at ?? null, method: l.payments?.method ?? null,
-      current: lotIsCurrent(l, classes.some((c) => c.status === "upcoming"), Date.parse(now)), classes,
+      current: !l.voided_at && lotIsCurrent(l, classes.some((c) => c.status === "upcoming"), Date.parse(now)), classes,
+      finished: !!l.voided_at || (l.remaining === 0 && !classes.some((c) => c.status === "upcoming")),
+      voided: l.voided_at ? { at: l.voided_at, reason: l.void_reason } : null,
     };
   });
 
@@ -108,7 +112,7 @@ export async function clientHistory(profileId: string) {
   // Totals by type for the three boxes (events aside).
   const all = (bookings ?? []).map((b) => ({ kind: b.class_sessions?.class_types?.credit_kind as string | null | undefined, r: row(b) }));
   const count = (kind: Kind, st: ClassStatus[]) => all.filter((x) => x.kind === kind && st.includes(x.r.status)).length;
-  const packages = (kind: Kind) => (lots ?? []).filter((l) => l.credit_kind === kind && (l.payment_id || l.membership_id)).length;
+  const packages = (kind: Kind) => (lots ?? []).filter((l) => l.credit_kind === kind && !l.voided_at && (l.payment_id || l.membership_id)).length;
   // Reformer and Mat always; other class types once they have something to show.
   const kinds = [...new Set<string>(["reformer", "mat", ...(lots ?? []).map((l) => l.credit_kind as string), ...all.map((x) => x.kind ?? "").filter(Boolean)])];
   const by = (f: (k: Kind) => number) => Object.fromEntries(kinds.map((k) => [k, f(k)])) as Record<string, number>;

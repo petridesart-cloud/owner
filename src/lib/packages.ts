@@ -25,7 +25,7 @@ export const PAST_PACKAGES_SHOWN = 12;
 export async function clientPackages(profileId: string, lotId?: string, opts: { all?: boolean } = {}): Promise<PackageView[] & { hidden: number }> {
   let q = db().from("credit_lots")
     .select("id, credit_kind, total, remaining, started_at, expires_at, validity_days, note, created_at, payments(products(per_week, months, credits, validity_days))")
-    .eq("profile_id", profileId).order("created_at", { ascending: false });
+    .eq("profile_id", profileId).is("voided_at", null).order("created_at", { ascending: false }); // voided: removed from the client's view
   if (lotId) q = q.eq("id", lotId);
   const { data: allLots } = await q;
   if (!allLots?.length) return Object.assign([], { hidden: 0 });
