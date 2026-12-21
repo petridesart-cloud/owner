@@ -10,7 +10,26 @@ import { getSettings } from "@/lib/auth";
 
 type Recipient = { profileId?: string | null; email?: string | null; phone?: string | null };
 /** `aboutProfileId`: the client a studio alert is about, so erasing them also erases it (A-010). */
-type Opts = { sms?: boolean; dedupeKey?: string; bookingId?: string; sessionId?: string; aboutProfileId?: string };
+type Opts = { sms?: boolean; dedupeKey?: string; bookingId?: string; sessionId?: string; aboutProfileId?: string;
+  /** Sent whatever the client chose (it's about money they owe or paid). */ required?: boolean };
+
+/**
+ * Her note (22 Dec): clients choose their emails, at sign-up and in Account → Notifications. Class reminders are
+ * already filtered in SQL (due_reminders). Everything not listed here is always sent: sign-in codes, payments,
+ * waitlist spots (they joined that waitlist to be told) and privacy notices.
+ */
+const CHOICE: Partial<Record<TemplateName, "booking_emails" | "reminder_emails">> = {
+  booking_confirmed: "booking_emails", cancellation_confirmed: "booking_emails", class_cancelled: "booking_emails",
+  weekly_booked: "booking_emails", weekly_full: "booking_emails",
+  credits_expiring: "reminder_emails", credits_low: "reminder_emails",
+};
+async function turnedOff(template: TemplateName, profileId?: string | null) {
+  const choice = CHOICE[template];
+  if (!choice || !profileId) return false;
+  const { data, error } = await db().from("profiles").select("booking_emails, reminder_emails").eq("id", profileId).maybeSingle();
+  if (error) console.error(`notify ${template}: reading their choice`, safeError(error)); // unsure: send it
+  return data?.[choice] === false;
+}
 
 /**
  * Transactional notification. Every message is written to the Outbox table; it is
@@ -21,7 +40,7 @@ type Opts = { sms?: boolean; dedupeKey?: string; bookingId?: string; sessionId?:
  * backoff (up to 5 tries) unless it's too late to matter, and a later notify() with the same dedupe
  * key takes the failed row over (A-015). "duplicate" means only "already sent / in flight" (A-016).
  */
-export type Delivery = "sent" | "logged" | "failed" | "duplicate";
+export type Delivery = "sent" | "logged" | "failed" | "duplicate" | "off"; // "off": the client turned this kind of email off
 
 /** Did the message really go out (or into the demo Outbox)? A login code must never be claimed as sent otherwise. */
 export const delivered = (d?: Delivery) => d === "sent" || d === "logged";
@@ -34,8 +53,9 @@ export const nextAttemptAt = (attempts: number, now = Date.now()) =>
 
 export async function notify(to: Recipient, template: TemplateName, data: TemplateData, opts: Opts = {}): Promise<{ email?: Delivery; sms?: Delivery }> {
   const r = render(template, data);
+  const off = !opts.required && await turnedOff(template, to.profileId);
   const [email, sms] = await Promise.all([
-    to.email ? deliver("email", to, template, r.subject, emailHtml(r), opts).catch(fail(template)) : undefined,
+    off ? "off" as const : to.email ? deliver("email", to, template, r.subject, emailHtml(r), opts).catch(fail(template)) : undefined,
     opts.sms && to.phone ? deliver("sms", to, template, null, r.sms, opts).catch(fail(template)) : undefined,
   ]);
   return { email, sms };

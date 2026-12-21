@@ -298,3 +298,46 @@ describe("a deleted login's leftover token (WP13)", () => {
     assert.equal(after, 0);
   });
 });
+
+describe("clients choose their emails (22 Dec)", () => {
+  test("switched-off updates and reminders aren't sent; payments, waitlist spots and codes always are", async () => {
+    const email = mail("choice");
+    const { data: p } = await db.from("profiles").insert({ full_name: "Chloe Choice", email, booking_emails: false, reminder_emails: false }).select("id").single();
+    const to = { profileId: p!.id, email };
+    for (const t of ["booking_confirmed", "cancellation_confirmed", "class_cancelled", "weekly_booked", "weekly_full", "credits_expiring", "credits_low"] as const)
+      assert.equal((await N.notify(to, t, { className: "Mat", when: "Monday" })).email, "off", t);
+    assert.equal(sentTo(email), 0);
+    const always = ["waitlist_booked", "waitlist_offer", "payment_request", "credits_added", "verify_email"] as const;
+    for (const t of always) assert.equal((await N.notify(to, t, { className: "Mat", when: "Monday", code: "123456" })).email, "sent", t);
+    // A booking email about money (how to pay, or that it's paid) is sent whatever they chose.
+    assert.equal((await N.notify(to, "booking_confirmed", { className: "Mat", when: "Monday" }, { required: true })).email, "sent");
+    assert.equal(sentTo(email), always.length + 1);
+    // Back on: they get them again. The two switches are separate.
+    await db.from("profiles").update({ booking_emails: true }).eq("id", p!.id);
+    assert.equal((await N.notify(to, "class_cancelled", { className: "Mat", when: "Monday" })).email, "sent");
+    assert.equal((await N.notify(to, "credits_low", { className: "Mat" })).email, "off");
+  });
+
+  test("if their choice can't be read, the email is sent", async () => {
+    const email = mail("choice-err");
+    const { data: p } = await db.from("profiles").insert({ full_name: "Err", email, booking_emails: false }).select("id").single();
+    intercept = (url) => (url.includes("/profiles?select=booking_emails") ? pgError("XX000", "down", 400) : null);
+    assert.equal((await N.notify({ profileId: p!.id, email }, "class_cancelled", { className: "Mat", when: "Monday" })).email, "sent");
+  });
+
+  test("a cancelled class names who wasn't emailed: updates off or no email, but not someone who paid for it", async () => {
+    const { cancelSessions, notEmailed } = await import("../src/lib/booking");
+    const type = (await db.from("class_types").select("id").eq("slug", "reformer").single()).data!.id;
+    const at = new Date(Date.now() + 9 * 86_400_000 + 123_000);
+    const s = (await db.from("class_sessions").insert({ class_type_id: type, starts_at: at.toISOString(), ends_at: new Date(at.getTime() + 3_000_000).toISOString(), capacity: 6 }).select("id").single()).data!.id;
+    const add = async (full_name: string, over: object, paid_with: "manual" | "payment" = "manual") => {
+      const { data } = await db.from("profiles").insert({ full_name, email: mail("tell"), ...over }).select("id").single();
+      return (await db.from("bookings").insert({ session_id: s, profile_id: data!.id, status: "confirmed", source: "manual", paid_with }).select("id").single()).data!.id;
+    };
+    const ids = [await add("On Olivia", {}), await add("Off Oscar", { booking_emails: false }), await add("Nomail Nina", { email: null }), await add("Paid Petra", { booking_emails: false }, "payment")];
+    assert.deepEqual((await notEmailed(ids)).sort(), ["Nomail Nina", "Off Oscar"]);
+    const res = await cancelSessions([s], "Test");
+    assert.equal(res.people, 4);
+    assert.match(res.tell, /Off Oscar/); assert.match(res.tell, /Nomail Nina/); assert.doesNotMatch(res.tell, /Olivia|Petra/);
+  });
+});

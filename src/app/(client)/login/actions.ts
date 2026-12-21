@@ -212,6 +212,7 @@ export async function signUp(_: AuthState, form: FormData): Promise<AuthState> {
   const details: SignupDetails & { signup: true; signup_key: string } = {
     signup: true, signup_key: signupKey(nonce)!, first_name: d.first_name, last_name: d.last_name, date_of_birth: d.date_of_birth, phone: d.phone,
     photo_consent: String(form.get("photo_consent") ?? ""), marketing_email: form.get("marketing_email") === "on",
+    reminder_emails: form.get("reminder_emails") === "on", booking_emails: form.get("booking_emails") === "on",
   };
   const existing = await authUser(d.email);
   if (existing?.confirmed) {

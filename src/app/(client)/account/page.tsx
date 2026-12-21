@@ -29,7 +29,7 @@ const CONSENT_LABEL: Record<string, string> = {
 
 export default async function AccountPage({ searchParams }: { searchParams: Promise<{ delete?: string; dob?: string; health?: string; next?: string; open?: string }> }) {
   const { delete: del, dob, health, next, open } = await searchParams;
-  const viewer = await requireViewer("/account");
+  const viewer = await requireViewer(open === "notifications" ? "/account?open=notifications" : "/account");
   const p = viewer.profile;
   const [labels, settings] = await Promise.all([kindLabels(), getSettings()]);
   const back = safeNext(next, "") || undefined; // a class they were booking when we asked for their date of birth (A-072)
@@ -60,8 +60,8 @@ export default async function AccountPage({ searchParams }: { searchParams: Prom
           }} next={back} />
         </Accordion>
 
-        <Accordion title="Notifications" sub="Reminders and news" open={open === "notifications"} id="notifications">
-          <NotificationsForm me={p.marketing_email} reminders={p.reminder_emails} when={reminderWhen(settings.reminder_offsets_minutes)} />
+        <Accordion title="Notifications" sub="Reminders, booking updates and news" open={open === "notifications"} id="notifications">
+          <NotificationsForm me={p.marketing_email} reminders={p.reminder_emails} updates={p.booking_emails} when={reminderWhen(settings.reminder_offsets_minutes)} />
         </Accordion>
 
         <Accordion title="Health" sub={p.parq_completed_at ? `Answered ${dotDate(p.parq_completed_at)}` : "Please answer before your next booking"} open={!p.parq_completed_at || health === "deleted" || health === "failed"} id="health">

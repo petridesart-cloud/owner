@@ -144,7 +144,7 @@ export async function bookAtStudio(profile: Profile, sessionId: string): Promise
   later("booking emails", async () => {
     const s = await sessionInfo(sessionId);
     await notify({ profileId: profile.id, email: profile.email, phone: profile.phone }, "booking_confirmed",
-      { name: profile.full_name ?? undefined, ...tmpl(s), note: `Please pay ${eur(s.price)} at the studio (cash or card).` }, { bookingId, sessionId });
+      { name: profile.full_name ?? undefined, ...tmpl(s), note: `Please pay ${eur(s.price)} at the studio (cash or card).` }, { bookingId, sessionId, required: true });
     await alertBooking(profile, sessionId, `to pay ${eur(s.price)} at the studio`, bookingId);
   });
   return { ok: true, data: { redirect: `/bookings/${bookingId}/confirmed` } };
@@ -187,7 +187,7 @@ export async function bookSingle(profile: Profile, sessionId: string, mode: "tri
   later("booking emails", async () => {
     await notify({ profileId: profile.id, email: profile.email, phone: profile.phone }, "booking_confirmed",
       { name: profile.full_name ?? undefined, ...tmpl(s), note: `${mode === "trial" ? "Your trial class. " : ""}Please pay ${eur(amount)} ${how} before class${payId ? ` (reference ${paymentReference(payId)})` : ""}.` },
-      { bookingId, sessionId });
+      { bookingId, sessionId, required: true });
     const what = s.type.kind === "event" ? "a spot" : mode === "trial" ? "a trial" : "a drop-in";
     await alertBooking(profile, sessionId, `${what}, paying ${eur(amount)} ${method === "revolut" ? "by Revolut" : "in cash"}`, bookingId);
   });
@@ -378,7 +378,7 @@ async function paidEmails(paymentId: string, res: PaidResult) {
     const { data: b } = await db().from("bookings").select("session_id").eq("id", res.booking_id).single();
     const s = await sessionInfo(b!.session_id);
     await notify(to, "booking_confirmed", { name: profile.full_name ?? undefined, ...tmpl(s), note: `Paid ${eur(pay.amount_cents)}.` },
-      { bookingId: res.booking_id, sessionId: s.id, dedupeKey: `confirmed:${res.booking_id}` });
+      { bookingId: res.booking_id, sessionId: s.id, dedupeKey: `confirmed:${res.booking_id}`, required: true });
   } else if (res.status === "membership_active" && pay.products) {
     const { data: m } = await db().from("memberships").select("current_period_end").eq("profile_id", profile.id).in("status", ["active", "paused", "past_due"]).maybeSingle();
     await notify(to, "credits_added", { name: profile.full_name ?? undefined, note: `${pay.products.credits} ${await kindLabel(pay.products.credit_kind)} classes are in your account${m ? `, valid until ${spokenDateTime(m.current_period_end).split(",")[0]}` : ""}.` },
@@ -494,13 +494,27 @@ async function cancelEmails(profile: Profile, bookingId: string, res: CancelResu
 }
 
 /** The studio cancels classes: all of them in one transaction (credits back), then everyone is told. Returns the people told. */
-export async function cancelSessions(sessionIds: string[], reason: string) {
-  if (!sessionIds.length) return 0;
+export async function cancelSessions(sessionIds: string[], reason: string): Promise<{ people: number; tell: string }> {
+  if (!sessionIds.length) return { people: 0, tell: "" };
   const { data, error } = await db().rpc("cancel_sessions", { p_sessions: sessionIds, p_reason: reason });
   if (error) throw error;
   later("class cancelled emails", () => notifyCancelled(data ?? [], reason));
-  return (data ?? []).length;
+  return { people: (data ?? []).length, tell: tellYourself(await notEmailed((data ?? []).map((r) => r.booking_id))) };
 }
+
+/**
+ * Who a "class cancelled" email doesn't reach: no email on file, or booking emails turned off (unless they paid for
+ * the class: those are always told). She has to tell them herself, or they'd turn up.
+ */
+export async function notEmailed(bookingIds: string[]): Promise<string[]> {
+  if (!bookingIds.length) return [];
+  const { data, error } = await db().from("bookings").select("paid_with, profiles(full_name, email, booking_emails)").in("id", bookingIds);
+  if (error) { console.error("who wasn't emailed", error); return []; }
+  return [...new Set((data ?? []).filter((b) => b.profiles && missesCancelEmail(b.paid_with, b.profiles)).map((b) => b.profiles!.full_name ?? "A client"))];
+}
+export const missesCancelEmail = (paidWith: string | null, p: { email: string | null; booking_emails: boolean }) =>
+  !p.email || (!p.booking_emails && paidWith !== "payment");
+export const tellYourself = (names: string[]) => names.length ? ` Not emailed: ${names.join(", ")} (no email, or booking emails turned off). Please tell them yourself.` : "";
 export const cancelSession = (sessionId: string, reason: string) => cancelSessions([sessionId], reason);
 
 /** "Class cancelled" emails, each saying what happens to what they paid with. */
@@ -514,10 +528,11 @@ export async function notifyCancelled(rows: { session_id: string; booking_id: st
       infos.set(row.session_id, s);
       const p = await profileById(row.profile_id);
       if (!p) continue;
-      const outcome = cancelledOutcome(paid?.find((b) => b.id === row.booking_id)?.paid_with ?? null, !!s.type.credit_kind);
+      const paidWith = paid?.find((b) => b.id === row.booking_id)?.paid_with ?? null;
+      const outcome = cancelledOutcome(paidWith, !!s.type.credit_kind);
       await notify({ profileId: p.id, email: p.email, phone: p.phone }, "class_cancelled",
         { name: p.full_name ?? undefined, ...tmpl(s), note: reason || undefined, outcome },
-        { sms: true, bookingId: row.booking_id, sessionId: s.id, dedupeKey: `session-cancel:${row.booking_id}` });
+        { sms: true, bookingId: row.booking_id, sessionId: s.id, dedupeKey: `session-cancel:${row.booking_id}`, required: paidWith === "payment" });
     } catch (e) {
       console.error("class cancelled email", row.booking_id, e); // the cancellation itself is already saved
     }

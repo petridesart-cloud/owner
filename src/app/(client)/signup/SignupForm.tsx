@@ -5,6 +5,7 @@ import { useFocusOnError } from "@/lib/focus-error";
 import { PoliciesSheet } from "@/components/PoliciesSheet";
 import type { ReactNode } from "react";
 import { Button, Checkbox, Field, Notice, inputClass } from "@/components/ui";
+import { EmailChoices } from "@/components/EmailChoices";
 import { PhotoConsentField } from "@/components/ProfileFields";
 import { keepValues } from "@/lib/keep-form";
 import { signUp, type AuthState } from "../login/actions";
@@ -53,7 +54,11 @@ export function SignupForm({ next, policies }: { next: string; policies: ReactNo
           I accept the studio&apos;s <PoliciesSheet label="terms and policies">{policies}</PoliciesSheet>.
         </Checkbox>
         {e.policy && <p id="policy-error" className="pl-8 text-xs font-medium text-burgundy">{e.policy}</p>}
-        <Checkbox id="marketing_email" name="marketing_email">Send me news about new schedules and events (optional).</Checkbox>
+      </fieldset>
+
+      <fieldset className="space-y-1 border-t border-line pt-4">
+        <legend className="pt-4 text-sm font-medium text-ink">Emails you&apos;d like <span className="font-normal text-ink-soft">(change them any time in Account)</span></legend>
+        <EmailChoices />
       </fieldset>
 
       <p className="text-xs leading-relaxed text-ink-soft">

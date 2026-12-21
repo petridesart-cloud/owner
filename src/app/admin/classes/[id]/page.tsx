@@ -5,6 +5,7 @@ import { ActionForm } from "@/components/ActionForm";
 import { Badge, Checkbox, Field, inputClass } from "@/components/ui";
 import { db } from "@/lib/supabase/admin";
 import { canViewHealth, getSettings } from "@/lib/auth";
+import { missesCancelEmail } from "@/lib/booking";
 import { dayKey, longDate, time } from "@/lib/time";
 import { allowEventAccess, cancelSessionAction, manualBook, reopenSession, updateSession } from "../../actions";
 import { AccessRemove } from "./AccessRemove";
@@ -22,7 +23,7 @@ export const dynamic = "force-dynamic";
 export default async function SessionAdmin({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const { data: s } = await db().from("class_sessions")
-    .select("*, class_types(*), bookings!bookings_session_id_fkey(id, status, paid_with, source, checked_in_at, answer, note, created_at, payment_id, profiles(id, full_name, email, phone, photo_consent, parq_completed_at, health_mode, health_notes(note, injuries, medication, parq_yes, conditions, details, pregnancy, pregnancy_weeks, postpartum_months, bp_meds, clearance_needed, clearance_received_at))), waitlist_entries(id, status, created_at, offer_expires_at, profiles(id, full_name))")
+    .select("*, class_types(*), bookings!bookings_session_id_fkey(id, status, paid_with, source, checked_in_at, answer, note, created_at, payment_id, profiles(id, full_name, email, phone, booking_emails, photo_consent, parq_completed_at, health_mode, health_notes(note, injuries, medication, parq_yes, conditions, details, pregnancy, pregnancy_weeks, postpartum_months, bp_meds, clearance_needed, clearance_received_at))), waitlist_entries(id, status, created_at, offer_expires_at, profiles(id, full_name))")
     .eq("id", id).maybeSingle();
   if (!s) notFound();
   const [seeHealth, cfg] = await Promise.all([canViewHealth(), getSettings()]);
@@ -36,6 +37,10 @@ export default async function SessionAdmin({ params }: { params: Promise<{ id: s
   const [cover, photos] = s.class_types?.kind === "event" ? await Promise.all([getMedia(`event-cover:${s.id}`), getMedia(`event:${s.id}`)]) : [[], []];
   const roster = s.bookings.filter((b) => ["confirmed", "no_show"].includes(b.status));
   const other = s.bookings.filter((b) => ["cancelled", "late_cancelled", "studio_cancelled"].includes(b.status));
+  // Cancelled by the studio and still to come: who the email didn't reach (no email, or booking emails off).
+  const tell = s.status === "cancelled" && new Date(s.starts_at) > new Date()
+    ? s.bookings.filter((b) => b.status === "studio_cancelled" && b.profiles && missesCancelEmail(b.paid_with, b.profiles)).map((b) => `${b.profiles!.full_name ?? "A client"}${b.profiles!.phone ? ` (${b.profiles!.phone})` : ""}`)
+    : [];
   const waitlist = s.waitlist_entries.filter((w) => ["waiting", "offered"].includes(w.status)).sort((a, b) => a.created_at.localeCompare(b.created_at));
   const past = new Date(s.starts_at) < new Date();
   // A-085: inside the cancellation cutoff, "Remove" is a late cancel unless she chooses to return the class.
@@ -48,6 +53,8 @@ export default async function SessionAdmin({ params }: { params: Promise<{ id: s
       <AdminTitle back="/admin/classes" title={`${time(s.starts_at)} ${name}`} sub={<>{longDate(s.starts_at)} · {roster.length}/{s.capacity} booked {s.status === "cancelled" && <Badge tone="full">Cancelled</Badge>}</>}
         action={<Link href={`/book/${s.id}`} className="text-sm underline underline-offset-4">Client view</Link>} />
 
+      {tell.length > 0 && <p className="rounded-2xl border border-burgundy/25 bg-burgundy-soft px-4 py-3 text-sm text-burgundy">Not emailed about the cancellation: {tell.join(", ")}. Please tell them yourself.</p>}
+
       <section className="card overflow-hidden">
         <h2 className="display border-b border-line px-4 py-3 text-[0.95rem]">Clients</h2>
         <ul className="divide-y divide-line">
@@ -59,6 +66,7 @@ export default async function SessionAdmin({ params }: { params: Promise<{ id: s
                 <p className="text-xs text-ink-soft">
                   {b.status === "no_show" ? "No-show · " : ""}{b.paid_with === "credit" ? "Package class" : b.paid_with === "payment" ? "Paid" : b.paid_with === "pay_at_studio" ? "Pay at studio" : "Manual"}{b.source === "manual" ? " · added by studio" : ""}
                   {b.paid_with === "pay_at_studio" && <span className="ml-1 rounded-full bg-burgundy-soft px-2 py-0.5 font-medium text-burgundy">Unpaid</span>}
+                  {b.profiles && missesCancelEmail(b.paid_with, b.profiles) && <span className="ml-1 inline-block whitespace-nowrap rounded-full bg-white px-2 py-0.5 font-medium text-ink-soft ring-1 ring-line">No booking emails</span>}
                   {b.profiles?.photo_consent === "none" && <span className="ml-1 rounded-full bg-ink px-2 py-0.5 font-medium text-paper">No photos</span>}
                   {b.profiles?.photo_consent === "no_face" && <span className="ml-1 rounded-full bg-ink/80 px-2 py-0.5 font-medium text-paper">No face</span>}
                   {b.profiles?.parq_completed_at && b.profiles.health_mode === "in_person" && <span className="ml-1 rounded-full bg-white px-2 py-0.5 font-medium text-ink-soft ring-1 ring-line">Health: tell in person</span>}
@@ -133,7 +141,7 @@ export default async function SessionAdmin({ params }: { params: Promise<{ id: s
             class_type_id: s.class_type_id, date: dayKey(s.starts_at), time: time(s.starts_at), duration: mins, capacity: s.capacity,
             price: s.price_cents != null ? (s.price_cents / 100).toFixed(2) : "", title: s.title, location: s.location, description: s.description,
             clients_only: s.clients_only, what_to_bring: s.what_to_bring, event_policy: s.event_policy, recap: s.recap, signup_question: s.signup_question, title_font: s.title_font,
-          }} event={s.class_types?.kind === "event"} />
+          }} />
         </ActionForm>
       </section>
 

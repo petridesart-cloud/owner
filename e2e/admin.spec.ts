@@ -51,11 +51,11 @@ test("the studio edits a past event's text from Past events, and Previous events
   await page.getByRole("link", { name: /Past events/ }).click();
   await page.getByRole("link", { name: new RegExp(title) }).click();
   await expect(page).toHaveURL(new RegExp(`/admin/classes/${ev!.id}`));
-  await page.getByLabel("After the event (optional)").fill("Calm water and a golden sky. Thank you all!");
+  await page.getByLabel("After the event (optional)").fill(`Calm water and a golden sky at ${title}`);
   await page.getByRole("button", { name: "Save changes" }).click();
   await expect(page.getByText("Saved.")).toBeVisible();
   await page.goto("/events");
-  await expect(page.getByText("Calm water and a golden sky. Thank you all!")).toBeVisible();
+  await expect(page.getByText(`Calm water and a golden sky at ${title}`)).toBeVisible();
 });
 
 // Her notes (13 Dec): void a package approved by mistake (and its payment); end a package now.
@@ -134,4 +134,86 @@ test("the studio reopens one class on a closed day, then changes the closure and
   } finally {
     await db.from("closures").delete().eq("id", closure); // never leave a test closure behind
   }
+});
+
+// Her note (22 Dec): a class at her own hours on a closed day, paid with package classes: no price asked.
+test("the studio adds a Mat class at other hours on a closed day, without a price, and a client books it with a package class", async ({ page, browser }) => {
+  const db = serviceDb();
+  const day = addDaysKey(todayKey(), 24);
+  const hhmm = `13:${String(5 * (2 + Math.floor(Math.random() * 9))).padStart(2, "0")}`;
+  const closure = (await db.from("closures").insert({ name: `Own hours UI ${Date.now()}`, starts_on: day, ends_on: day }).select("id").single()).data!.id;
+  await db.rpc("confirm_closure", { p_closure: closure });
+  let made: string | undefined;
+  try {
+    await adminSignIn(page, process.env.E2E_ADMIN_EMAIL ?? "studio@example.com", process.env.E2E_ADMIN_CODE ?? "24681357");
+    await page.goto(`/admin/classes?day=${day}`);
+    await page.getByRole("link", { name: "New class" }).click();
+    await expect(page.getByLabel("Date", { exact: true })).toHaveValue(day);
+    await expect(page.getByText(/Clients can still book the classes you add/)).toBeVisible();
+    // Only an event asks for a fee; Mat and Reformer bring their own spots.
+    await page.getByLabel("Class type").selectOption({ label: "Reformer Pilates" });
+    await expect(page.getByLabel("Spots")).toHaveValue("3");
+    const event = (await db.from("class_types").select("id").eq("kind", "event").limit(1).single()).data!.id;
+    await page.getByLabel("Class type").selectOption(event);
+    await expect(page.getByLabel("Event fee (€)")).toBeVisible();
+    const mat = (await db.from("class_types").select("id, default_capacity").eq("slug", "mat").single()).data!;
+    await page.getByLabel("Class type").selectOption(mat.id);
+    await expect(page.locator('input[name="price"]')).toHaveCount(0);
+    await expect(page.getByText(/No price needed/)).toBeVisible();
+    await expect(page.getByLabel("Spots")).toHaveValue(String(mat.default_capacity));
+    await page.getByLabel("Start time").fill(hhmm);
+    await page.getByRole("button", { name: "Create class" }).click();
+    await page.waitForURL(/\/admin\/classes\/[0-9a-f-]{36}/);
+    made = page.url().split("/").pop()!;
+
+    const client = await (await browser.newContext()).newPage();
+    const email = uniqueEmail("own-hours");
+    await signUp(client, email);
+    const me = (await db.from("profiles").select("id").eq("email", email).single()).data!.id;
+    await db.rpc("grant_lot", { p_profile: me, p_kind: "mat", p_credits: 4, p_expires: null as unknown as string, p_note: "Mat", p_validity_days: 30 });
+    await client.goto(`/book/${made}`);
+    await client.getByRole("button", { name: /Secure your spot/ }).click();
+    await client.waitForURL(/confirmed/);
+    expect((await db.from("credit_lots").select("remaining").eq("profile_id", me).single()).data!.remaining).toBe(3);
+  } finally {
+    await db.from("closures").delete().eq("id", closure);
+  }
+});
+
+// Her note (22 Dec): clients choose reminders and booking updates at sign-up and later; she sees who isn't emailed.
+test("a client turns booking emails off at sign-up and on again later; the studio is told who to message", async ({ page, browser }) => {
+  const db = serviceDb();
+  const client = await (await browser.newContext()).newPage();
+  const email = uniqueEmail("choices");
+  await signUp(client, email, "/", "Quinn Quiet", async (p) => {
+    await expect(p.locator("#reminder_emails")).toBeChecked();
+    await expect(p.locator("#booking_emails")).toBeChecked();
+    await expect(p.locator("#marketing_email")).not.toBeChecked();
+    await p.locator("#booking_emails").uncheck();
+  });
+  const prefs = async () => (await db.from("profiles").select("id, reminder_emails, booking_emails").eq("email", email).single()).data!;
+  const me = await prefs();
+  expect(me).toMatchObject({ reminder_emails: true, booking_emails: false });
+
+  const type = (await db.from("class_types").select("id").eq("slug", "reformer").single()).data!.id;
+  const at = new Date(Date.now() + 12 * 86_400_000 + Math.floor(Math.random() * 3_000) * 1000);
+  const s = (await db.from("class_sessions").insert({ class_type_id: type, starts_at: at.toISOString(), ends_at: new Date(at.getTime() + 3_000_000).toISOString(), capacity: 3, title: "Quiet test" }).select("id").single()).data!.id;
+  await db.rpc("book_session", { p_profile: me.id, p_session: s, p_mode: "manual", p_source: "manual" });
+  await adminSignIn(page, process.env.E2E_ADMIN_EMAIL ?? "studio@example.com", process.env.E2E_ADMIN_CODE ?? "24681357");
+  await page.goto(`/admin/classes/${s}`);
+  await expect(page.getByText("No booking emails")).toBeVisible();
+  page.once("dialog", (d) => d.accept());
+  await page.getByRole("button", { name: "Cancel this class" }).click();
+  await expect(page.getByText(/Not emailed about the cancellation: Quinn Quiet/)).toBeVisible();
+  // The messages go out after the page answers: the text-message copy (only logged, SMS is off) shows that step ran.
+  const sent = async () => (await db.from("notifications").select("channel").eq("profile_id", me.id).eq("template", "class_cancelled")).data!.map((n) => n.channel);
+  await expect.poll(sent).toEqual(["sms"]); // and no email
+
+  await client.goto("/account?open=notifications");
+  await expect(client.locator("#booking_emails")).not.toBeChecked();
+  await client.locator("#booking_emails").check();
+  await client.locator("#reminder_emails").uncheck();
+  await client.locator("#notifications").getByRole("button", { name: "Save" }).click();
+  await expect(client.getByText("Saved.")).toBeVisible();
+  expect(await prefs()).toMatchObject({ reminder_emails: false, booking_emails: true });
 });

@@ -349,6 +349,7 @@ describe("studio policy", () => {
       const nearClass = (await db.from("class_sessions").insert({ class_type_id: reformer, starts_at: localToUtc(near, "21:30"), ends_at: localToUtc(near, "22:20"), capacity: 3, title: "Engine test" }).select("id").single()).data!.id;
       const someone = await client("closed2");
       await grant(someone, 1, 400 * D);
+      await db.from("class_sessions").update({ open_on_closure: false }).eq("id", nearClass); // not one she opened that day
       assert.equal((await book(someone, nearClass)).error?.message, "studio_closed");
     } finally {
       await db.from("closures").delete().in("id", ids);
@@ -1191,6 +1192,7 @@ describe("WP3: engine hardening", () => {
     const later = await db.from("class_sessions").insert({ class_type_id: reformer, starts_at: localToUtc(day, "18:17"), ends_at: localToUtc(day, "19:07"), capacity: 3, title: "Closure 2" }).select("id").single();
     try {
       assert.ifError(later.error);
+      await db.from("class_sessions").update({ open_on_closure: false }).eq("id", later.data!.id); // not one she opened that day
       assert.equal(status(await book(p, later.data!.id)), "studio_closed");
     } finally {
       await db.from("closures").delete().eq("id", c!.id);
@@ -1565,6 +1567,11 @@ describe("WP8: versioned legal texts and acceptance (A-009, A-060)", () => {
     const accepted = (rows ?? []).filter((r) => r.doc_version_id).map((r) => [r.type, r.doc_version_id]).sort();
     assert.deepEqual(accepted, docs.map((d) => [d.doc, d.id]).sort());
     assert.ok(!(rows ?? []).some((r) => r.type === "fitness_declaration"));
+    // Without the email choices (a sign-up from before they existed) both stay on; then the two switches are saved.
+    const choices = async () => (await db.from("profiles").select("reminder_emails, booking_emails").eq("id", p).single()).data;
+    assert.deepEqual(await choices(), { reminder_emails: true, booking_emails: true });
+    assert.ifError((await db.rpc("onboard_profile", { ...args, p_docs: docs as unknown as Json, p_reminders: false, p_updates: false })).error);
+    assert.deepEqual(await choices(), { reminder_emails: false, booking_emails: false });
   });
 });
 
@@ -1927,8 +1934,9 @@ describe("package controls (13 Dec)", () => {
 // Her note, 21 Dec: change a confirmed closure, open it again, or run some classes on a closed day.
 // ---------------------------------------------------------------------------
 describe("editing closures (21 Dec)", () => {
+  // Odd seconds, so a second run on the same database never lands on an earlier run's class.
   const sessionOn = async (day: string, hhmm = "10:00") => {
-    const at = localToUtc(day, hhmm);
+    const at = new Date(Date.parse(localToUtc(day, hhmm)) + Math.floor(Math.random() * 59_000) + 1).toISOString();
     const { data, error } = await db.from("class_sessions").insert({ class_type_id: reformer, starts_at: at, ends_at: new Date(Date.parse(at) + 50 * 60_000).toISOString(), capacity: 3, title: "Closure test" }).select("id").single();
     assert.ifError(error);
     return data!.id;
@@ -1985,7 +1993,8 @@ describe("editing closures (21 Dec)", () => {
     const open = await sessionOn(day, "09:00");
     const c = await close(`One class ${Date.now()}`, day);
     try {
-      const other = await sessionOn(day, "18:00"); // added after the closure: still closed
+      const other = await sessionOn(day, "18:00");
+      await db.from("class_sessions").update({ open_on_closure: false }).eq("id", other); // one that isn't an exception
       const p = await client("closure-reopen");
       await grant(p, 2, 60 * 24 * H);
       assert.equal((await book(p, other)).error?.message, "studio_closed");
@@ -1996,6 +2005,32 @@ describe("editing closures (21 Dec)", () => {
       assert.equal((await db.rpc("session_is_closed", { p_session: other })).data, true);
       assert.ifError((await book(p, open)).error);
       assert.equal((await db.rpc("reopen_session", { p_session: open })).error?.message, "not_cancelled");
+    } finally {
+      await db.rpc("remove_closure", { p_closure: c });
+    }
+  });
+
+  test("a class she adds or moves onto a closed day, at her own hours, is booked with a package class (22 Dec)", async () => {
+    const day = addDaysKey(todayKey(), 26);
+    const c = await close(`Own hours ${Date.now()}`, day);
+    try {
+      const p = await client("own-hours");
+      const lot = await grant(p, 2, 60 * 24 * H);
+      const added = await sessionOn(day, "11:20");
+      assert.equal((await statusOf(added)).open_on_closure, true);
+      assert.ifError((await book(p, added)).error);
+      assert.equal(await lotRemaining(lot), 1);
+      // Moved there from an open day, then away again.
+      const moved = await sessionOn(addDaysKey(day, 1), "11:20");
+      assert.equal((await statusOf(moved)).open_on_closure, false);
+      const move = (to: string) => db.rpc("update_session", { p_session: moved, p_patch: { starts_at: localToUtc(to, "12:40"), ends_at: localToUtc(to, "13:30") } });
+      assert.ifError((await move(day)).error);
+      assert.equal((await statusOf(moved)).open_on_closure, true);
+      assert.ifError((await move(addDaysKey(day, 1))).error);
+      assert.equal((await statusOf(moved)).open_on_closure, false);
+      // An edit that doesn't move the class keeps it open.
+      assert.ifError((await db.rpc("update_session", { p_session: added, p_patch: { capacity: 4 } })).error);
+      assert.equal((await statusOf(added)).open_on_closure, true);
     } finally {
       await db.rpc("remove_closure", { p_closure: c });
     }

@@ -1273,6 +1273,7 @@ export type Database = {
       profiles: {
         Row: {
           admin_notes: string | null;
+          booking_emails: boolean;
           can_view_health: boolean;
           created_at: string;
           date_of_birth: string | null;
@@ -1305,6 +1306,7 @@ export type Database = {
         ComputedFields: never;
         Insert: {
           admin_notes?: string | null;
+          booking_emails?: boolean;
           can_view_health?: boolean;
           created_at?: string;
           date_of_birth?: string | null;
@@ -1336,6 +1338,7 @@ export type Database = {
         };
         Update: {
           admin_notes?: string | null;
+          booking_emails?: boolean;
           can_view_health?: boolean;
           created_at?: string;
           date_of_birth?: string | null;
@@ -2062,6 +2065,8 @@ export type Database = {
           p_phone: string;
           p_photo: string;
           p_profile: string;
+          p_reminders?: boolean;
+          p_updates?: boolean;
           p_version: string;
         };
         Returns: undefined;

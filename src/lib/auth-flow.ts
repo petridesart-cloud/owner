@@ -111,6 +111,8 @@ export function landing(profile: Profile | null, rawNext: string) {
 export type SignupDetails = {
   first_name: string; last_name: string; date_of_birth: string; phone: string;
   photo_consent: string; marketing_email: boolean;
+  /** Email choices (missing on a sign-up started before they existed: on). */
+  reminder_emails?: boolean; booking_emails?: boolean;
 };
 
 /** A new account's details, saved once the email is confirmed (with the consents she needs and the documents they accepted). */
@@ -121,6 +123,7 @@ export async function onboard(profile: Profile, email: string, d: SignupDetails,
     p_profile: profile.id, p_first: d.first_name, p_last: d.last_name, p_full: fullName(d.first_name, d.last_name),
     p_phone: d.phone, p_dob: d.date_of_birth, p_email: email.toLowerCase(), p_photo: photo as string, p_marketing: d.marketing_email, p_version: version,
     // One acceptance per document at its exact version: Terms, Studio Rules, Payments & Cancellation, Health & Safety (A-009, A-060).
+    p_reminders: d.reminder_emails ?? true, p_updates: d.booking_emails ?? true,
     p_docs: (await acceptedVersions()).map((v) => ({ doc: v.doc, id: v.id })),
   }), "onboard_profile");
   return { ...profile, first_name: d.first_name, last_name: d.last_name, full_name: fullName(d.first_name, d.last_name), phone: d.phone, onboarded_at: new Date().toISOString() };

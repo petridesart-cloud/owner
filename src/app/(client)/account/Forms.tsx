@@ -1,8 +1,9 @@
 "use client";
 import Link from "next/link";
+import { EmailChoices } from "@/components/EmailChoices";
 import { useActionState, useRef } from "react";
 import { useFocusOnError } from "@/lib/focus-error";
-import { Button, Checkbox, Field, Notice, inputClass } from "@/components/ui";
+import { Button, Field, Notice, inputClass } from "@/components/ui";
 import { PhotoConsentField } from "@/components/ProfileFields";
 import { saveNotifications, saveProfile, type SaveState } from "./actions";
 import { keepValues } from "@/lib/keep-form";
@@ -54,13 +55,11 @@ export function ProfileForm({ p, next }: { p: P; next?: string }) {
 }
 
 /** Reminders and news: their own section, saved on their own (A-078). `when` is how reminders are timed (A-073). */
-export function NotificationsForm({ me, reminders, when }: { me: boolean; reminders: boolean; when: string }) {
+export function NotificationsForm({ me, reminders, updates, when }: { me: boolean; reminders: boolean; updates: boolean; when: string }) {
   const [state, action, pending] = useActionState<SaveState, FormData>(saveNotifications, { ok: false });
   return (
     <form onSubmit={keepValues(action)} className="space-y-3">
-      <Checkbox id="reminder_emails" name="reminder_emails" defaultChecked={reminders}>Remind me before each class{when ? ` (${when} ahead)` : ""}</Checkbox>
-      <Checkbox id="marketing_email" name="marketing_email" defaultChecked={me}>Email me about new schedules and events</Checkbox>
-      <p className="text-xs leading-relaxed text-ink-soft">Booking confirmations, cancellations and waitlist news are always sent.</p>
+      <EmailChoices reminders={reminders} updates={updates} news={me} when={when} />
       {state.error && <Notice tone="error">{state.error}</Notice>}
       {state.message && <Notice tone="success">{state.message}</Notice>}
       <Button type="submit" variant="soft" disabled={pending} className="w-full">{pending ? "Saving…" : "Save"}</Button>

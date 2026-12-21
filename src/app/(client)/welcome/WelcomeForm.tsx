@@ -6,6 +6,7 @@ import { PoliciesSheet } from "@/components/PoliciesSheet";
 import type { ReactNode } from "react";
 import { Button, Checkbox, Field, Notice, inputClass } from "@/components/ui";
 import { completeWelcome, type WelcomeState } from "./actions";
+import { EmailChoices } from "@/components/EmailChoices";
 import { PhotoConsentField } from "@/components/ProfileFields";
 import { keepValues } from "@/lib/keep-form";
 
@@ -49,9 +50,8 @@ export function WelcomeForm({ email, first, last, phone, next, policies }: { ema
       </fieldset>
 
       <fieldset className="space-y-1 border-t border-line pt-4">
-        <legend className="pt-4 text-sm font-medium text-ink">News &amp; offers <span className="font-normal text-ink-soft">(optional)</span></legend>
-        <Checkbox id="marketing_email" name="marketing_email">Send me news about new schedules and events.</Checkbox>
-        <p className="text-xs text-ink-soft">Booking confirmations and reminders are always sent. Unsubscribe from news any time.</p>
+        <legend className="pt-4 text-sm font-medium text-ink">Emails you&apos;d like <span className="font-normal text-ink-soft">(change them any time in Account)</span></legend>
+        <EmailChoices />
       </fieldset>
 
       <p className="text-xs leading-relaxed text-ink-soft">

@@ -8,7 +8,7 @@ import { parseSettingsNumbers } from "@/lib/settings-form";
 import { canViewHealth, getSettings, requireAdmin } from "@/lib/auth";
 import { emailLive, env, paymentsLive } from "@/lib/env";
 import { db } from "@/lib/supabase/admin";
-import { EVENT_POLICY, cancelBooking, cancelSession, cancelSessions, notifyCancelled, notifyOffers, onPaymentPaid, policyLine, runTick, sessionInfo } from "@/lib/booking";
+import { EVENT_POLICY, cancelBooking, cancelSession, cancelSessions, notEmailed, notifyCancelled, notifyOffers, onPaymentPaid, policyLine, runTick, sessionInfo, tellYourself } from "@/lib/booking";
 import { later, notify, pool, retryFailed } from "@/lib/notifications";
 import { applyRecurring } from "@/lib/recurring";
 import { rewardCode } from "@/lib/rewards";
@@ -127,8 +127,11 @@ export async function manualBook(sessionId: string, _: ActionResult, form: FormD
   if (error) return { ok: false, error: friendlyError(error) };
   const note = String(form.get("note") ?? "").trim().slice(0, 300);
   if (note) await db().from("bookings").update({ note }).eq("id", (data as { booking_id: string }).booking_id);
+  let noEmail = "";
   if (form.get("notify") === "on") {
     const who = profileId!;
+    const { data: w } = await db().from("profiles").select("email, booking_emails").eq("id", who).maybeSingle();
+    if (w && (!w.email || !w.booking_emails)) noEmail = w.email ? " They turned booking emails off, so no confirmation was sent." : " They have no email on file, so no confirmation was sent.";
     later("manual booking email", async () => {
       const [{ data: p }, s] = await Promise.all([db().from("profiles").select("*").eq("id", who).single(), sessionInfo(sessionId)]);
       if (p) await notify({ profileId: p.id, email: p.email, phone: p.phone }, "booking_confirmed",
@@ -138,7 +141,7 @@ export async function manualBook(sessionId: string, _: ActionResult, form: FormD
     });
   }
   revalidatePath(`/admin/classes/${sessionId}`);
-  return { ok: true, message: mode === "pay_at_studio" ? "Added. It's under Awaiting payment on Today until you mark it paid." : "Added." };
+  return { ok: true, message: mode === "pay_at_studio" ? `Added. It's under Awaiting payment on Today until you mark it paid.${noEmail}` : `Added.${noEmail}` };
 }
 
 // ── Classes ────────────────────────────────────────────────────────────
@@ -226,9 +229,9 @@ export async function updateSession(sessionId: string, _: ActionResult, form: Fo
 export async function cancelSessionAction(sessionId: string, _: ActionResult, form: FormData): Promise<ActionResult> {
   await admin("cancel_session", { sessionId });
   const reason = String(form.get("reason") ?? "").trim().slice(0, 300);
-  const n = await cancelSession(sessionId, reason);
+  const { people: n, tell } = await cancelSession(sessionId, reason);
   revalidatePath(`/admin/classes/${sessionId}`);
-  return { ok: true, message: `Class cancelled. ${n} client${n === 1 ? "" : "s"} notified and their classes returned.` };
+  return { ok: true, message: `Class cancelled. ${n} client${n === 1 ? "" : "s"} got their classes back.${tell}` };
 }
 
 /** Clients-only events: let someone without an active package see and book this event. */
@@ -569,14 +572,14 @@ export async function cancelToday(_: ActionResult, form: FormData): Promise<Acti
   const today = todayKey();
   const { data: list } = await db().from("class_sessions").select("id").eq("status", "scheduled")
     .gt("starts_at", new Date().toISOString()).lt("starts_at", localToUtc(addDaysKey(today, 1), "00:00"));
-  let people: number;
+  let people: number, tell: string;
   try {
-    people = await cancelSessions((list ?? []).map((s) => s.id), reason); // all or nothing (A-038)
+    ({ people, tell } = await cancelSessions((list ?? []).map((s) => s.id), reason)); // all or nothing (A-038)
   } catch (e) {
     return { ok: false, error: friendlyError(e) };
   }
   revalidatePath("/admin", "layout");
-  return { ok: true, message: `Cancelled ${list?.length ?? 0} classes. ${people} client${people === 1 ? "" : "s"} notified and their classes returned.` };
+  return { ok: true, message: `Cancelled ${list?.length ?? 0} classes. ${people} client${people === 1 ? "" : "s"} got their classes back.${tell}` };
 }
 
 // ── Privacy: erase a client (A-059) ────────────────────────────────────
@@ -632,8 +635,9 @@ export async function confirmClosure(closureId: string): Promise<ActionResult> {
   if (error) return { ok: false, error: friendlyError(error) };
   const res = data as { classes: number; frozen: number; people: { session_id: string; booking_id: string; profile_id: string }[] };
   later("closure emails", () => notifyCancelled(res.people, `The studio is closed (${c.name}).`));
+  const tell = tellYourself(await notEmailed(res.people.map((x) => x.booking_id)));
   revalidatePath("/admin/closures");
-  return { ok: true, message: `${c.name} confirmed: ${res.classes} classes cancelled (${res.people.length} clients get their classes back), ${res.frozen} packages extended.` };
+  return { ok: true, message: `${c.name} confirmed: ${res.classes} classes cancelled (${res.people.length} clients get their classes back), ${res.frozen} packages extended.${tell}` };
 }
 
 /**
@@ -658,7 +662,7 @@ export async function editClosure(closureId: string, _: ActionResult, form: Form
     res.reopened ? `${res.reopened} class${res.reopened === 1 ? "" : "es"} back on the timetable` : "",
     res.packages ? `${res.packages} package${res.packages === 1 ? "" : "s"} adjusted` : "",
   ].filter(Boolean);
-  return { ok: true, message: `Saved${parts.length ? `: ${parts.join(", ")}` : ""}.` };
+  return { ok: true, message: `Saved${parts.length ? `: ${parts.join(", ")}` : ""}.${tellYourself(await notEmailed(res.people.map((x) => x.booking_id)))}` };
 }
 
 /** Her note (21 Dec): open the studio again on a confirmed closure's days (those still to come); their classes come back. */

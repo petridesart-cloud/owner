@@ -69,7 +69,8 @@ export async function saveNotifications(_: SaveState, form: FormData): Promise<S
   const p = viewer.profile;
   const me = form.get("marketing_email") === "on";
   const reminders = form.get("reminder_emails") === "on";
-  const saved = await db().from("profiles").update({ marketing_email: me, reminder_emails: reminders }).eq("id", p.id);
+  const updates = form.get("booking_emails") === "on";
+  const saved = await db().from("profiles").update({ marketing_email: me, reminder_emails: reminders, booking_emails: updates }).eq("id", p.id);
   if (saved.error) { console.error("notification save failed", saved.error); return { ok: false, error: "That didn't save. Please try again." }; }
   if (me !== p.marketing_email) {
     const { error } = await db().from("consents").insert({ profile_id: p.id, type: "marketing_email", granted: me, version: settings.policy_version });

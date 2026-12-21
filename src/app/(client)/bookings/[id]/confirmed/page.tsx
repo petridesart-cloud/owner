@@ -46,7 +46,9 @@ export default async function Confirmed({ params }: { params: Promise<{ id: stri
           <p className="mt-1 text-ink-soft">{longDate(s.starts_at)} · {time(s.starts_at)}</p>
           {s.where && <p className="text-sm text-ink-soft">{s.where}</p>}
           <p className="mx-auto mt-6 max-w-xs text-sm leading-relaxed text-ink-soft">
-            A confirmation is on its way to {viewer.profile.email}.
+            {viewer.profile.booking_emails || !["credit", "free"].includes(b.paid_with ?? "")
+              ? <>A confirmation is on its way to {viewer.profile.email}.</>
+              : <>It&apos;s in My classes. You turned booking emails off, so we won&apos;t send one.</>}
           </p>
           {settings && pending?.length ? (
             <div className="mx-auto mt-6 max-w-sm text-left"><AwaitingPayment pending={pending} settings={settings} title="To pay before class" /></div>

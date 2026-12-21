@@ -34,7 +34,7 @@ export async function adminSignIn(page: Page, email: string, password: string) {
 }
 
 /** Create an account (demo shows the email code on screen), then answer the health questions. */
-export async function signUp(page: Page, email: string, next = "/", name = "Test Client") {
+export async function signUp(page: Page, email: string, next = "/", name = "Test Client", more?: (page: Page) => Promise<void>) {
   await resetIpLimits();
   await page.goto(`/signup?next=${encodeURIComponent(next)}`);
   const [first, ...rest] = name.split(" ");
@@ -46,6 +46,7 @@ export async function signUp(page: Page, email: string, next = "/", name = "Test
   await page.getByLabel("Password", { exact: true }).fill("test-pass-123");
   await page.getByLabel("Confirm password").fill("test-pass-123");
   await page.locator("#policy").check();
+  await more?.(page);
   await page.getByRole("button", { name: "Create account" }).click();
   await expect(page.getByLabel("Code from your email")).toHaveValue(/^\d{6,10}$/);
   await page.getByRole("button", { name: "Confirm" }).click();

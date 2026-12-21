@@ -33,7 +33,7 @@ export default async function ClassesPage({ searchParams }: { searchParams: Prom
   return (
     <div>
       <AdminTitle title="Classes" sub="Tap a class to edit, add clients or cancel."
-        action={<ButtonLink href="/admin/classes/new" className="min-h-11 px-4 text-[0.7rem]">New class</ButtonLink>} />
+        action={<ButtonLink href={`/admin/classes/new?day=${shown}`} className="min-h-11 px-4 text-[0.7rem]">New class</ButtonLink>} />
       <div className="mb-3 grid grid-cols-2 gap-2">
         <Link href="/admin/timetable" className="card flex min-h-14 items-center gap-2.5 px-4 py-2"><CalendarRange aria-hidden size={18} className="shrink-0 text-plum-700" /><span className="font-medium text-ink">Monthly timetable</span></Link>
         <Link href="/admin/closures" className="card flex min-h-14 items-center gap-2.5 px-4 py-2"><CalendarX aria-hidden size={18} className="shrink-0 text-plum-700" /><span className="font-medium text-ink">Holidays &amp; closures</span></Link>
