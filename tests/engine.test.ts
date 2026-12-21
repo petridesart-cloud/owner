@@ -1922,3 +1922,98 @@ describe("package controls (13 Dec)", () => {
     await assertLedgerInvariant();
   });
 });
+
+// ---------------------------------------------------------------------------
+// Her note, 21 Dec: change a confirmed closure, open it again, or run some classes on a closed day.
+// ---------------------------------------------------------------------------
+describe("editing closures (21 Dec)", () => {
+  const sessionOn = async (day: string, hhmm = "10:00") => {
+    const at = localToUtc(day, hhmm);
+    const { data, error } = await db.from("class_sessions").insert({ class_type_id: reformer, starts_at: at, ends_at: new Date(Date.parse(at) + 50 * 60_000).toISOString(), capacity: 3, title: "Closure test" }).select("id").single();
+    assert.ifError(error);
+    return data!.id;
+  };
+  const statusOf = async (id: string) => (await db.from("class_sessions").select("status, open_on_closure").eq("id", id).single()).data!;
+  const close = async (name: string, from: string, to = from) => {
+    const id = (await db.from("closures").insert({ name, starts_on: from, ends_on: to }).select("id").single()).data!.id;
+    assert.ifError((await db.rpc("confirm_closure", { p_closure: id })).error);
+    return id;
+  };
+
+  test("shorter, longer, then open again: classes follow the closed days, booked clients get their class back", async () => {
+    const t = todayKey();
+    const [d1, d2, d3] = [addDaysKey(t, 300), addDaysKey(t, 301), addDaysKey(t, 302)];
+    const [s1, s2, s3] = [await sessionOn(d1), await sessionOn(d2), await sessionOn(d3)];
+    const p = await client("closure-edit");
+    const lot = await grant(p, 2, 400 * 24 * H);
+    assert.ifError((await bookFar(p, s2)).error);
+    const c = await close(`Edit test ${Date.now()}`, d1, d2);
+    assert.equal((await statusOf(s1)).status, "cancelled");
+    assert.equal((await statusOf(s2)).status, "cancelled");
+    assert.equal(await lotRemaining(lot), 2); // the booked class came back
+
+    // Shorter: day 2 opens again, its class comes back empty.
+    const shorter = await db.rpc("edit_closure", { p_closure: c, p_name: "Edit test", p_from: d1, p_to: d1 });
+    assert.ifError(shorter.error);
+    assert.equal((shorter.data as { reopened: number }).reopened, 1);
+    assert.equal((await statusOf(s1)).status, "cancelled");
+    assert.equal((await statusOf(s2)).status, "scheduled");
+    assert.equal((await db.from("bookings").select("status").eq("session_id", s2).single()).data!.status, "studio_cancelled");
+
+    // Longer: day 2 and 3 close; the class there is cancelled and the booked client is returned to be told.
+    assert.ifError((await bookFar(p, s3)).error);
+    const longer = await db.rpc("edit_closure", { p_closure: c, p_name: "Edit test", p_from: d1, p_to: d3 });
+    assert.ifError(longer.error);
+    const res = longer.data as { classes: number; people: { profile_id: string }[] };
+    assert.equal(res.classes, 2);
+    assert.deepEqual(res.people.map((x) => x.profile_id), [p]);
+    assert.equal((await statusOf(s3)).status, "cancelled");
+    assert.equal(await lotRemaining(lot), 2);
+
+    // Days already gone can't change.
+    assert.equal((await db.rpc("edit_closure", { p_closure: c, p_name: "Edit test", p_from: addDaysKey(t, -1), p_to: d3 })).error?.message, "closure_past");
+
+    // Open again: every class it cancelled is back, and the closure is gone.
+    const removed = await db.rpc("remove_closure", { p_closure: c });
+    assert.ifError(removed.error);
+    for (const s of [s1, s2, s3]) assert.equal((await statusOf(s)).status, "scheduled");
+    assert.equal((await db.from("closures").select("id").eq("id", c)).data!.length, 0);
+  });
+
+  test("a class reopened on a closed day can be booked online; the rest of the day stays closed", async () => {
+    const day = addDaysKey(todayKey(), 27);
+    const open = await sessionOn(day, "09:00");
+    const c = await close(`One class ${Date.now()}`, day);
+    try {
+      const other = await sessionOn(day, "18:00"); // added after the closure: still closed
+      const p = await client("closure-reopen");
+      await grant(p, 2, 60 * 24 * H);
+      assert.equal((await book(p, other)).error?.message, "studio_closed");
+      const r = await db.rpc("reopen_session", { p_session: open });
+      assert.ifError(r.error);
+      assert.equal((r.data as { open_on_closure: boolean }).open_on_closure, true);
+      assert.equal((await db.rpc("session_is_closed", { p_session: open })).data, false);
+      assert.equal((await db.rpc("session_is_closed", { p_session: other })).data, true);
+      assert.ifError((await book(p, open)).error);
+      assert.equal((await db.rpc("reopen_session", { p_session: open })).error?.message, "not_cancelled");
+    } finally {
+      await db.rpc("remove_closure", { p_closure: c });
+    }
+  });
+
+  test("packages: a closure's extra days come off again when the day opens", async () => {
+    const day = addDaysKey(todayKey(), 12);
+    const p = await client("closure-pack");
+    const lot = (await db.rpc("grant_lot", { p_profile: p, p_kind: "reformer", p_credits: 4, p_expires: null as unknown as string, p_note: "pack", p_validity_days: 30 })).data as string;
+    assert.ifError((await book(p, await session(24 * H))).error);
+    const before = (await db.from("credit_lots").select("expires_at").eq("id", lot).single()).data!.expires_at!;
+    const c = await close(`Pack test ${Date.now()}`, day);
+    const during = (await db.from("credit_lots").select("expires_at").eq("id", lot).single()).data!.expires_at!;
+    assert.equal(Math.round((Date.parse(during) - Date.parse(before)) / 86_400_000), 1);
+    assert.ifError((await db.rpc("remove_closure", { p_closure: c })).error);
+    const after = (await db.from("credit_lots").select("expires_at").eq("id", lot).single()).data!.expires_at!;
+    assert.equal(after, before);
+    const notes = (await db.from("credit_ledger").select("note").eq("lot_id", lot).eq("entry_type", "freeze_extension")).data!.map((x) => x.note);
+    assert.ok(notes.some((n) => /removed: -1 days$/.test(n ?? "")), notes.join(" | "));
+  });
+});

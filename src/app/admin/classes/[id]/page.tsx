@@ -6,7 +6,7 @@ import { Badge, Checkbox, Field, inputClass } from "@/components/ui";
 import { db } from "@/lib/supabase/admin";
 import { canViewHealth, getSettings } from "@/lib/auth";
 import { dayKey, longDate, time } from "@/lib/time";
-import { allowEventAccess, cancelSessionAction, manualBook, updateSession } from "../../actions";
+import { allowEventAccess, cancelSessionAction, manualBook, reopenSession, updateSession } from "../../actions";
 import { AccessRemove } from "./AccessRemove";
 import { CheckInToggle } from "../../RosterControls";
 import { Attendance } from "../../Attendance";
@@ -167,6 +167,21 @@ export default async function SessionAdmin({ params }: { params: Promise<{ id: s
           <p className="mb-4 text-sm text-ink-soft">Only your own photos, with permission from anyone in them.</p>
           <EventPhotos id={s.id} cover={cover} photos={photos} />
         </section>
+      )}
+
+      {s.status === "cancelled" && !past && (
+        <section className="card px-5 py-5">
+          <h2 className="display mb-1 text-[0.95rem]">Reopen class</h2>
+          <p className="mb-4 text-sm text-ink-soft">
+            {s.cancelled_reason?.startsWith("The studio is closed") ? "Cancelled because the studio is closed that day. Reopen it to run this class anyway: the rest of the day stays closed." : "Run this class after all."}
+            {" "}It opens empty: anyone who was booked kept the class they got back and can book again.
+          </p>
+          <ActionForm action={reopenSession.bind(null, s.id)} submit="Reopen this class" variant="soft" confirm="Reopen this class? Clients can book it again." />
+        </section>
+      )}
+
+      {s.status === "scheduled" && s.open_on_closure && !past && (
+        <p className="rounded-2xl bg-lilac-50 px-4 py-3 text-sm text-ink">The studio is closed this day, but you opened this class: clients can book it.</p>
       )}
 
       {s.status === "scheduled" && !past && (

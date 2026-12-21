@@ -636,6 +636,57 @@ export async function confirmClosure(closureId: string): Promise<ActionResult> {
   return { ok: true, message: `${c.name} confirmed: ${res.classes} classes cancelled (${res.people.length} clients get their classes back), ${res.frozen} packages extended.` };
 }
 
+/**
+ * Her note (21 Dec): change a confirmed closure's name or dates. Days added are closed like any closure (classes
+ * cancelled, clients told and given their classes back); days removed open again with their classes; packages
+ * follow. One transaction (edit_closure).
+ */
+export async function editClosure(closureId: string, _: ActionResult, form: FormData): Promise<ActionResult> {
+  const a = await check(z.object({ closureId: uuid }), { closureId });
+  if (!a.ok) return a;
+  await admin("edit_closure", { closureId });
+  const name = String(form.get("name") ?? "").trim();
+  const from = String(form.get("starts_on") ?? ""); const to = String(form.get("ends_on") || from);
+  if (!name || !/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to) || to < from) return { ok: false, error: "Add a name and a valid date range." };
+  const { data, error } = await db().rpc("edit_closure", { p_closure: closureId, p_name: name, p_from: from, p_to: to });
+  if (error) return { ok: false, error: error.code === "23505" ? "There's already a closure with that name and dates." : friendlyError(error) };
+  const res = data as { classes: number; reopened: number; packages: number; people: { session_id: string; booking_id: string; profile_id: string }[] };
+  later("closure emails", () => notifyCancelled(res.people, `The studio is closed (${name}).`));
+  revalidatePath("/admin", "layout");
+  const parts = [
+    res.classes ? `${res.classes} class${res.classes === 1 ? "" : "es"} cancelled (${res.people.length} client${res.people.length === 1 ? "" : "s"} get their classes back)` : "",
+    res.reopened ? `${res.reopened} class${res.reopened === 1 ? "" : "es"} back on the timetable` : "",
+    res.packages ? `${res.packages} package${res.packages === 1 ? "" : "s"} adjusted` : "",
+  ].filter(Boolean);
+  return { ok: true, message: `Saved${parts.length ? `: ${parts.join(", ")}` : ""}.` };
+}
+
+/** Her note (21 Dec): open the studio again on a confirmed closure's days (those still to come); their classes come back. */
+export async function removeClosure(closureId: string): Promise<ActionResult> {
+  const a = await check(z.object({ closureId: uuid }), { closureId });
+  if (!a.ok) return a;
+  await admin("remove_closure", { closureId });
+  const { data, error } = await db().rpc("remove_closure", { p_closure: closureId });
+  if (error) return { ok: false, error: friendlyError(error) };
+  const res = data as { reopened: number; packages: number };
+  revalidatePath("/admin", "layout");
+  return { ok: true, message: `Open again: ${res.reopened} class${res.reopened === 1 ? "" : "es"} back on the timetable${res.packages ? `, ${res.packages} package${res.packages === 1 ? "" : "s"} adjusted` : ""}.` };
+}
+
+/** Her note (21 Dec): run a cancelled class after all (empty), also on a day the studio stays closed. */
+export async function reopenSession(sessionId: string): Promise<ActionResult> {
+  const a = await check(z.object({ sessionId: uuid }), { sessionId });
+  if (!a.ok) return a;
+  await admin("reopen_session", { sessionId });
+  const { data, error } = await db().rpc("reopen_session", { p_session: sessionId });
+  if (error) return { ok: false, error: friendlyError(error) };
+  revalidatePath(`/admin/classes/${sessionId}`);
+  revalidatePath("/admin/classes");
+  return { ok: true, message: (data as { open_on_closure: boolean }).open_on_closure
+    ? "Reopened. The studio stays closed that day, but clients can book this class."
+    : "Reopened. Clients can book it again." };
+}
+
 export async function dismissClosure(closureId: string) {
   if (!(await check(z.object({ closureId: uuid }), { closureId })).ok) return;
   await admin("dismiss_closure", { closureId });

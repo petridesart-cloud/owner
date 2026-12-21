@@ -155,6 +155,7 @@ export type Database = {
           event_policy: string | null;
           id: string;
           location: string | null;
+          open_on_closure: boolean;
           price_cents: number | null;
           recap: string | null;
           signup_question: string | null;
@@ -177,6 +178,7 @@ export type Database = {
           event_policy?: string | null;
           id?: string;
           location?: string | null;
+          open_on_closure?: boolean;
           price_cents?: number | null;
           recap?: string | null;
           signup_question?: string | null;
@@ -198,6 +200,7 @@ export type Database = {
           event_policy?: string | null;
           id?: string;
           location?: string | null;
+          open_on_closure?: boolean;
           price_cents?: number | null;
           recap?: string | null;
           signup_question?: string | null;
@@ -1924,6 +1927,7 @@ export type Database = {
           remaining: number;
         }[];
       };
+      day_is_closed: { Args: { p_day: string }; Returns: boolean };
       due_reminders: {
         Args: { p_now?: string; p_offset: number };
         Returns: {
@@ -1933,6 +1937,7 @@ export type Database = {
           starts_at: string;
         }[];
       };
+      edit_closure: { Args: { p_closure: string; p_from: string; p_name: string; p_to: string }; Returns: Json };
       enforce_retention: { Args: { p_now?: string }; Returns: Json };
       erase_profile: { Args: { p_profile: string; p_rate_keys?: string[] }; Returns: Json };
       expire_credits: { Args: Record<PropertyKey, never>; Returns: number };
@@ -2086,6 +2091,10 @@ export type Database = {
       };
       recalc_lot_expiry: { Args: { p_lot: string }; Returns: undefined };
       record_policy_version: { Args: { p_body: string; p_doc: string }; Returns: Json };
+      refreeze_lots: { Args: { p_from: string; p_label: string }; Returns: number };
+      remove_closure: { Args: { p_closure: string }; Returns: Json };
+      reopen_closure_days: { Args: { p_days: string[] }; Returns: number };
+      reopen_session: { Args: { p_session: string }; Returns: Json };
       replace_recurring_rules: { Args: { p_profile: string; p_slots: Json }; Returns: number };
       replace_timetable_from: { Args: { p_template: string }; Returns: number };
       reset_demo_data: { Args: Record<PropertyKey, never>; Returns: undefined };
@@ -2121,6 +2130,7 @@ export type Database = {
           waitlist_count: number;
         }[];
       };
+      session_is_closed: { Args: { p_session: string }; Returns: boolean };
       settings: {
         Args: Record<PropertyKey, never>;
         Returns: {

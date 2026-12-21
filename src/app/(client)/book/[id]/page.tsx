@@ -74,7 +74,7 @@ export default async function BookPage({ params, searchParams }: { params: Promi
     pid ? db().from("bookings").select("id, status").eq("session_id", id).eq("profile_id", pid).eq("status", "confirmed").maybeSingle().then((r) => r.data) : null,
     pid ? db().from("waitlist_entries").select("id, status, offer_expires_at, created_at").eq("session_id", id).eq("profile_id", pid).in("status", ["waiting", "offered"]).maybeSingle().then((r) => r.data) : null,
     pid && c.credit_kind ? db().rpc("usable_credits", { p_profile: pid, p_kind: c.credit_kind, p_class: c.starts_at }).then((r) => r.data?.[0] ?? null) : null,
-    db().rpc("is_closed_on", { p_at: c.starts_at }),
+    db().rpc("session_is_closed", { p_session: c.id }),
     db().from("class_types").select("credit_cost").eq("id", c.class_type_id).single(),
     // Trial (first class of this type only) and drop-in, or a paid event: reserve now, pay by cash or Revolut.
     c.credit_kind ? db().from("products").select("tag, name, price_cents").eq("active", true).eq("credit_kind", c.credit_kind).in("tag", ["trial", "drop_in"]).order("sort_order").then((r) => r.data ?? []) : [],

@@ -3,9 +3,10 @@ import { ActionForm } from "@/components/ActionForm";
 import { Field, inputClass } from "@/components/ui";
 import { db } from "@/lib/supabase/admin";
 import { dayMonth, todayKey } from "@/lib/time";
-import { createClosure } from "../actions";
+import { createClosure, editClosure, removeClosure } from "../actions";
 import { AdminTitle } from "../ui";
 import { ClosureActions } from "./ClosureActions";
+import { ConfirmedClosure } from "./ConfirmedClosure";
 
 export const dynamic = "force-dynamic";
 
@@ -32,8 +33,9 @@ export default async function ClosuresPage() {
       </details>
       <section className="card overflow-hidden">
         <h2 className="display border-b border-line px-4 py-3 text-[0.95rem]">Confirmed</h2>
+        <p className="px-4 pt-3 text-xs text-ink-soft">Tap a closure to change its dates or open the studio again.</p>
         <ul className="divide-y divide-line text-sm">
-          {confirmed.map((r) => <li key={r.id} className="flex justify-between px-4 py-2.5"><span className="text-ink">{r.name}</span><span className="text-ink-soft">{range(r)}</span></li>)}
+          {confirmed.map((r) => <ConfirmedClosure key={r.id} c={r} range={range(r)} edit={editClosure.bind(null, r.id)} remove={removeClosure.bind(null, r.id)} />)}
           {confirmed.length === 0 && <li className="px-4 py-3 text-ink-soft">None yet.</li>}
         </ul>
       </section>
