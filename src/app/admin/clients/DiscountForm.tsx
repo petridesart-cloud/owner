@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
 import { ActionForm } from "@/components/ActionForm";
+import { ControlledSelect } from "@/components/ControlledSelect";
 import { Checkbox, Field, inputClass } from "@/components/ui";
 import type { ActionResult } from "@/lib/errors";
 import { TARGETS } from "@/lib/discount";
@@ -34,9 +35,9 @@ export function DiscountForm({ action, code = false }: { action: (s: ActionResul
         {kind === "free_classes" && <p className="text-xs text-ink-soft">Free classes are added to a package, so this one is for packages only.</p>}
       </fieldset>
       <Field id="dc-kind" label="What it gives" hint={k.hint}>
-        <select id="dc-kind" name="kind" value={kind} onChange={(e) => setKind(e.target.value as Kind)} className={inputClass}>
+        <ControlledSelect id="dc-kind" name="kind" value={kind} onChange={(e) => setKind(e.target.value as Kind)} className={inputClass}>
           {KINDS.map((x) => <option key={x.value} value={x.value}>{x.label}</option>)}
-        </select>
+        </ControlledSelect>
       </Field>
       <div className="grid grid-cols-2 gap-3">
         <Field id="dc-value" label={k.unit}>

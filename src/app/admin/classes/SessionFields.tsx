@@ -1,5 +1,6 @@
 "use client";
 import { useState } from "react";
+import { ControlledSelect } from "@/components/ControlledSelect";
 import { Checkbox, Field, inputClass } from "@/components/ui";
 import { TitleFont } from "./TitleFont";
 
@@ -21,9 +22,9 @@ export function SessionFields({ types, d = {} }: { types: Type[]; d?: Defaults }
     <div className="grid grid-cols-2 gap-3">
       <div className="col-span-2">
         <Field id="class_type_id" label="Class type">
-          <select id="class_type_id" name="class_type_id" value={typeId} onChange={(e) => setTypeId(e.target.value)} className={inputClass}>
+          <ControlledSelect id="class_type_id" name="class_type_id" value={typeId} onChange={(e) => setTypeId(e.target.value)} className={inputClass}>
             {types.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-          </select>
+          </ControlledSelect>
         </Field>
       </div>
       <Field id="date" label="Date"><input id="date" name="date" type="date" required defaultValue={d.date} className={inputClass} /></Field>

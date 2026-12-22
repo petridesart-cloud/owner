@@ -340,4 +340,27 @@ describe("clients choose their emails (22 Dec)", () => {
     assert.equal(res.people, 4);
     assert.match(res.tell, /Off Oscar/); assert.match(res.tell, /Nomail Nina/); assert.doesNotMatch(res.tell, /Olivia|Petra/);
   });
+
+  test("a long closure: everyone is told, several at a time, and she still hears who wasn't emailed", async () => {
+    const { notEmailed, notifyCancelled } = await import("../src/lib/booking");
+    const type = (await db.from("class_types").select("id").eq("slug", "reformer").single()).data!.id;
+    const at = new Date(Date.now() + 11 * 86_400_000 + Math.floor(Math.random() * 3_000_000));
+    const s = (await db.from("class_sessions").insert({ class_type_id: type, starts_at: at.toISOString(), ends_at: new Date(at.getTime() + 3_000_000).toISOString(), capacity: 20 }).select("id").single()).data!.id;
+    const add = async (i: number, over: object = {}) => {
+      const p = (await db.from("profiles").insert({ full_name: `Long ${i}`, email: mail(`long${i}`), ...over }).select("id, email").single()).data!;
+      const b = (await db.from("bookings").insert({ session_id: s, profile_id: p.id, status: "studio_cancelled", source: "manual", paid_with: "manual" }).select("id").single()).data!.id;
+      return { session_id: s, booking_id: b, profile_id: p.id, email: p.email! };
+    };
+    const rows = await Promise.all(Array.from({ length: 12 }, (_, i) => add(i)));
+    const quiet = await add(99, { booking_emails: false });
+    // More ids than fit in one request (the others don't exist).
+    const many = Array.from({ length: 600 }, () => crypto.randomUUID());
+    assert.deepEqual(await notEmailed([...many, quiet.booking_id]), ["Long 99"]);
+
+    let now = 0, most = 0;
+    resend = async () => { most = Math.max(most, ++now); await new Promise((r) => setTimeout(r, 60)); now--; return Response.json({ id: "re_long" }); };
+    await notifyCancelled(rows, "Closed");
+    assert.deepEqual(rows.map((r) => sentTo(r.email)), rows.map(() => 1));
+    assert.ok(most > 1 && most <= 5, `${most} at a time`);
+  });
 });

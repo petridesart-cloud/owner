@@ -2051,4 +2051,126 @@ describe("editing closures (21 Dec)", () => {
     const notes = (await db.from("credit_ledger").select("note").eq("lot_id", lot).eq("entry_type", "freeze_extension")).data!.map((x) => x.note);
     assert.ok(notes.some((n) => /removed: -1 days$/.test(n ?? "")), notes.join(" | "));
   });
+
+  // ── Review, 23 Dec ────────────────────────────────────────────────────
+  test("a voided package never blocks cancelling a class: the others get theirs back", async () => {
+    const [late, other] = [await client("void-late"), await client("void-other")];
+    const voided = await grant(late, 1, 30 * 24 * H);
+    const fine = await grant(other, 1, 30 * 24 * H);
+    const s = await session(2 * H);
+    const r = await book(late, s);
+    assert.ifError(r.error);
+    assert.ifError((await book(other, s)).error);
+    const cancelled = await db.rpc("cancel_booking", { p_booking: (r.data as { booking_id: string }).booking_id, p_profile: late });
+    assert.equal((cancelled.data as { status: string }).status, "late_cancelled");
+    assert.ifError((await db.rpc("admin_void_lot", { p_lot: voided, p_reason: "mistake", p_cancel_payment: false, p_actor: null as unknown as string })).error);
+    const { data, error } = await db.rpc("cancel_session", { p_session: s, p_reason: "Test" });
+    assert.ifError(error);
+    assert.deepEqual(data!.map((x) => x.profile_id), [other]); // nothing came back to the voided package, so nobody is told it did
+    assert.equal(await lotRemaining(voided), 0);
+    assert.equal(await lotRemaining(fine), 1);
+  });
+
+  test("returning a class by hand to a finished package is refused with a message, never silently dropped", async () => {
+    const p = await client("return-finished");
+    const lot = await grant(p, 1, 30 * 24 * H);
+    const s = await session(3 * H);
+    const r = await book(p, s);
+    assert.ifError(r.error);
+    await db.from("class_sessions").update({ starts_at: iso(-2 * H), ends_at: iso(-H) }).eq("id", s);
+    const back = await db.rpc("cancel_booking", { p_booking: (r.data as { booking_id: string }).booking_id, p_profile: p, p_admin: true, p_return_credit: true });
+    assert.equal(back.error?.message, "package_completed");
+    assert.equal(await lotRemaining(lot), 0);
+  });
+
+  test("closed days that open again: opened classes lose the exception, deleted types stay away, and a class at the same time comes back once", async () => {
+    const day = addDaysKey(todayKey(), 311);
+    const at = localToUtc(day, "09:41");
+    const make = async (type: string) => (await db.from("class_sessions").insert({ class_type_id: type, starts_at: at, ends_at: localToUtc(day, "10:31"), capacity: 3, title: "Closure test" }).select("id").single()).data!.id;
+    const gone = (await db.from("class_types").insert({ name: "Barre test", slug: `barre-${Date.now()}`, kind: "other", credit_kind: "mat", default_capacity: 4, default_duration_minutes: 50, price_cents: 0 }).select("id").single()).data!.id;
+    const [first, deleted, opened] = [await make(reformer), await make(gone), await sessionOn(day, "12:00")];
+    const c = await close(`Reopen rules ${Date.now()}`, day);
+    try {
+      assert.ifError((await db.rpc("reopen_session", { p_session: opened })).error);
+      const second = await make(reformer); // she adds it again on the closed day, then the day is closed once more
+      await db.rpc("cancel_session", { p_session: second, p_reason: "The studio is closed (Reopen rules)." });
+      await db.from("class_types").update({ archived_at: new Date().toISOString(), active: false }).eq("id", gone);
+      assert.ifError((await db.rpc("remove_closure", { p_closure: c })).error);
+      assert.deepEqual(await statusOf(opened), { status: "scheduled", open_on_closure: false });
+      assert.equal((await statusOf(deleted)).status, "cancelled");
+      const back = (await db.from("class_sessions").select("id").in("id", [first, second]).eq("status", "scheduled")).data!;
+      assert.equal(back.length, 1);
+    } finally {
+      await db.from("closures").delete().eq("id", c);
+      await db.from("class_sessions").delete().in("id", [first, deleted, opened]);
+    }
+  });
+
+  test("a class that had bookings comes back when its day opens, also after a new timetable was saved", async () => {
+    const pg = postgres(env.DATABASE_URL || "postgresql://postgres:postgres@127.0.0.1:54322/postgres", { max: 1, onnotice: () => {} });
+    try {
+      // In one transaction that is rolled back: saving a timetable replaces the demo's classes.
+      await pg.begin(async (tx) => {
+        const from = addDaysKey(todayKey(), 330), day = addDaysKey(todayKey(), 340);
+        const p = await client("closure-timetable");
+        const slot = tx.json([{ class_type_id: reformer, weekday: new Date(`${day}T12:00:00Z`).getUTCDay() || 7, time: "10:07" }]);
+        await tx`select save_timetable('Old', ${from}::date, ${slot}::jsonb)`;
+        const that = () => tx`select id, status, template_id from class_sessions where class_type_id = ${reformer} and starts_at = ${localToUtc(day, "10:07")} order by status`;
+        const [s] = await that();
+        await tx`insert into bookings (session_id, profile_id, status, source, paid_with) values (${s.id}, ${p}, 'confirmed', 'manual', 'manual')`;
+        const [c] = await tx`insert into closures (name, starts_on, ends_on) values ('Timetable closure', ${day}::date, ${day}::date) returning id`;
+        await tx`select confirm_closure(${c.id})`;
+        await tx`select save_timetable('New', ${addDaysKey(from, 1)}::date, ${slot}::jsonb)`;
+        const [{ r }] = await tx`select remove_closure(${c.id}) as r`;
+        assert.equal(r.reopened, 1);
+        const rows = await that();
+        assert.deepEqual(rows.map((x) => x.status), ["scheduled"]);
+        const [t] = await tx`select id from timetable_templates where name = 'New'`;
+        assert.equal(rows[0].template_id, t.id); // it belongs to the timetable that runs now
+        throw new Error("rollback");
+      }).catch((e) => { if (e.message !== "rollback") throw e; });
+    } finally {
+      await pg.end();
+    }
+  });
+
+  test("confirming a closure again changes nothing, so a class she opened stays", async () => {
+    const day = addDaysKey(todayKey(), 312);
+    const s = await sessionOn(day);
+    const c = await close(`Twice ${Date.now()}`, day);
+    try {
+      assert.ifError((await db.rpc("reopen_session", { p_session: s })).error);
+      const again = await db.rpc("confirm_closure", { p_closure: c });
+      assert.ifError(again.error);
+      assert.deepEqual(again.data, { classes: 0, frozen: 0, people: [] });
+      assert.equal((await statusOf(s)).status, "scheduled");
+    } finally {
+      await db.from("closures").delete().eq("id", c);
+      await db.from("class_sessions").delete().eq("id", s);
+    }
+  });
+
+  test("closing today leaves the classes that already started alone (new closure, or one extended to today)", async () => {
+    const pg = postgres(env.DATABASE_URL || "postgresql://postgres:postgres@127.0.0.1:54322/postgres", { max: 1, onnotice: () => {} });
+    try {
+      for (const how of ["confirm", "edit"]) {
+        // Rolled back: closing today would cancel the rest of the demo's day.
+        await pg.begin(async (tx) => {
+          const [{ d }] = await tx`select (now() at time zone 'Europe/Nicosia')::date::text as d`;
+          const put = async (at: string) => (await tx`insert into class_sessions (class_type_id, starts_at, ends_at, capacity) select ${reformer}, x, x + interval '50 minutes', 3 from (select ${at}::timestamptz as x) q returning id`)[0].id;
+          const [started, later] = [await put(localToUtc(d, "00:00")), await put(new Date(Date.parse(localToUtc(addDaysKey(d, 1), "00:00")) - 1000).toISOString())];
+          const start = how === "confirm" ? d : addDaysKey(d, 1);
+          const [c] = await tx`insert into closures (name, starts_on, ends_on) values (${`Today ${how}`}, ${start}::date, ${addDaysKey(d, 1)}::date) returning id`;
+          await tx`select confirm_closure(${c.id})`;
+          if (how === "edit") await tx`select edit_closure(${c.id}, 'Today edit', ${d}::date, ${addDaysKey(d, 1)}::date)`;
+          const st = await tx`select id, status from class_sessions where id in (${started}, ${later})`;
+          assert.equal(st.find((x) => x.id === started)!.status, "scheduled", `${how}: already started`);
+          assert.equal(st.find((x) => x.id === later)!.status, "cancelled", `${how}: still to come`);
+          throw new Error("rollback");
+        }).catch((e) => { if (e.message !== "rollback") throw e; });
+      }
+    } finally {
+      await pg.end();
+    }
+  });
 });

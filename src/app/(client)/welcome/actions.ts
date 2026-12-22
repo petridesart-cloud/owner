@@ -1,4 +1,5 @@
 "use server";
+import { emailChoices } from "@/lib/email-choices";
 import { redirect } from "next/navigation";
 import { safeNext } from "@/lib/safe-next";
 import { z } from "zod";
@@ -29,7 +30,7 @@ export async function completeWelcome(_: WelcomeState, form: FormData): Promise<
   try {
     await onboard(viewer.profile, viewer.email, {
       ...parsed.data, photo_consent: photos, marketing_email: form.get("marketing_email") === "on",
-      reminder_emails: form.get("reminder_emails") === "on", booking_emails: form.get("booking_emails") === "on",
+      ...emailChoices(form),
     }, settings.policy_version);
   } catch (e) {
     return { ok: false, errors: { form: friendlyError(e) } };

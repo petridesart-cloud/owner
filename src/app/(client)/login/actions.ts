@@ -10,6 +10,7 @@ import { env } from "@/lib/env";
 import { getSettings } from "@/lib/auth";
 import { clientIp, rateLimited } from "@/lib/rate-limit";
 import { dobSchema, nameSchema, phoneSchema } from "@/lib/profile";
+import { emailChoices } from "@/lib/email-choices";
 import { DEMO_CLIENT_PASSWORD, authUser, isStudioAdmin, landing, onboard, profileFor, sendCode, type SignupDetails } from "@/lib/auth-flow";
 
 const Email = z.string().trim().toLowerCase().email("Please check your email address.");
@@ -212,7 +213,7 @@ export async function signUp(_: AuthState, form: FormData): Promise<AuthState> {
   const details: SignupDetails & { signup: true; signup_key: string } = {
     signup: true, signup_key: signupKey(nonce)!, first_name: d.first_name, last_name: d.last_name, date_of_birth: d.date_of_birth, phone: d.phone,
     photo_consent: String(form.get("photo_consent") ?? ""), marketing_email: form.get("marketing_email") === "on",
-    reminder_emails: form.get("reminder_emails") === "on", booking_emails: form.get("booking_emails") === "on",
+    ...emailChoices(form),
   };
   const existing = await authUser(d.email);
   if (existing?.confirmed) {

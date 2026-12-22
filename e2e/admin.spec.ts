@@ -58,6 +58,29 @@ test("the studio edits a past event's text from Past events, and Previous events
   await expect(page.getByText(`Calm water and a golden sky at ${title}`)).toBeVisible();
 });
 
+// Review, 23 Dec: the form is reset after a save, and the type fell back to the first one on the next save.
+test("saving a class twice in a row keeps its type", async ({ page }) => {
+  const db = serviceDb();
+  const { data: type } = await db.from("class_types").select("id, name").eq("slug", "reformer").single();
+  const start = new Date(Date.now() + 9 * 86_400_000 + Math.floor(Math.random() * 3_000_000));
+  const { data: s } = await db.from("class_sessions").insert({ class_type_id: type!.id, starts_at: start.toISOString(), ends_at: new Date(start.getTime() + 50 * 60_000).toISOString(), capacity: 3 }).select("id").single();
+  const day = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Nicosia" }).format(start);
+  await adminSignIn(page, process.env.E2E_ADMIN_EMAIL ?? "studio@example.com", process.env.E2E_ADMIN_CODE ?? "24681357");
+  await page.goto(`/admin/classes?day=${day}`);
+  await page.locator(`a[href="/admin/classes/${s!.id}"]`).click(); // from the list: that's how she opens it
+  const pick = page.locator("#class_type_id");
+  for (let i = 0; i < 2; i++) {
+    const posted = page.waitForResponse((r) => r.request().method() === "POST" && r.url().includes(s!.id));
+    await page.getByRole("button", { name: "Save changes" }).click();
+    await posted;
+    await expect(page.getByText("Saved.")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Save changes" })).toBeEnabled();
+    await expect(pick).toHaveValue(type!.id);
+  }
+  expect((await db.from("class_sessions").select("class_type_id").eq("id", s!.id).single()).data!.class_type_id).toBe(type!.id);
+  await db.from("class_sessions").delete().eq("id", s!.id);
+});
+
 // Her notes (13 Dec): void a package approved by mistake (and its payment); end a package now.
 test("the studio voids a package approved by mistake and ends another one now", async ({ page }) => {
   const db = serviceDb();

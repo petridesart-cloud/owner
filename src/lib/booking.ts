@@ -507,28 +507,37 @@ export async function cancelSessions(sessionIds: string[], reason: string): Prom
  * the class: those are always told). She has to tell them herself, or they'd turn up.
  */
 export async function notEmailed(bookingIds: string[]): Promise<string[]> {
-  if (!bookingIds.length) return [];
-  const { data, error } = await db().from("bookings").select("paid_with, profiles(full_name, email, booking_emails)").in("id", bookingIds);
-  if (error) { console.error("who wasn't emailed", error); return []; }
-  return [...new Set((data ?? []).filter((b) => b.profiles && missesCancelEmail(b.paid_with, b.profiles)).map((b) => b.profiles!.full_name ?? "A client"))];
+  const names = new Set<string>();
+  // 100 at a time: a long closure's ids don't fit in one request.
+  for (let i = 0; i < bookingIds.length; i += 100) {
+    const { data, error } = await db().from("bookings").select("paid_with, profiles(full_name, email, booking_emails)").in("id", bookingIds.slice(i, i + 100));
+    if (error) { console.error("who wasn't emailed", error); continue; }
+    for (const b of data ?? []) if (b.profiles && missesCancelEmail(b.paid_with, b.profiles)) names.add(b.profiles.full_name ?? "A client");
+  }
+  return [...names];
 }
 export const missesCancelEmail = (paidWith: string | null, p: { email: string | null; booking_emails: boolean }) =>
   !p.email || (!p.booking_emails && paidWith !== "payment");
 export const tellYourself = (names: string[]) => names.length ? ` Not emailed: ${names.join(", ")} (no email, or booking emails turned off). Please tell them yourself.` : "";
 export const cancelSession = (sessionId: string, reason: string) => cancelSessions([sessionId], reason);
 
-/** "Class cancelled" emails, each saying what happens to what they paid with. */
+/** "Class cancelled" emails, each saying what happens to what they paid with. Five at a time, so a long closure reaches everyone. */
 export async function notifyCancelled(rows: { session_id: string; booking_id: string; profile_id: string }[], reason: string) {
   if (!rows.length) return;
-  const { data: paid } = await db().from("bookings").select("id, paid_with").in("id", rows.map((r) => r.booking_id));
-  const infos = new Map<string, SessionInfo>();
-  for (const row of rows) {
+  const paid = new Map<string, string | null>();
+  for (let i = 0; i < rows.length; i += 100) {
+    const { data, error } = await db().from("bookings").select("id, paid_with").in("id", rows.slice(i, i + 100).map((r) => r.booking_id));
+    if (error) console.error("class cancelled emails: how they paid", error);
+    for (const b of data ?? []) paid.set(b.id, b.paid_with);
+  }
+  const infos = new Map<string, Promise<SessionInfo>>(); // each class read once
+  await pool(rows, 5, async (row) => {
     try {
-      const s = infos.get(row.session_id) ?? (await sessionInfo(row.session_id));
-      infos.set(row.session_id, s);
+      if (!infos.has(row.session_id)) infos.set(row.session_id, sessionInfo(row.session_id));
+      const s = await infos.get(row.session_id)!;
       const p = await profileById(row.profile_id);
-      if (!p) continue;
-      const paidWith = paid?.find((b) => b.id === row.booking_id)?.paid_with ?? null;
+      if (!p) return;
+      const paidWith = paid.get(row.booking_id) ?? null;
       const outcome = cancelledOutcome(paidWith, !!s.type.credit_kind);
       await notify({ profileId: p.id, email: p.email, phone: p.phone }, "class_cancelled",
         { name: p.full_name ?? undefined, ...tmpl(s), note: reason || undefined, outcome },
@@ -536,7 +545,7 @@ export async function notifyCancelled(rows: { session_id: string; booking_id: st
     } catch (e) {
       console.error("class cancelled email", row.booking_id, e); // the cancellation itself is already saved
     }
-  }
+  });
 }
 
 // ---------------------------------------------------------------------------

@@ -88,3 +88,20 @@ test("pages load without Content-Security-Policy violations, signed out, as a cl
   await visit(studio, ["/admin", "/admin/classes", "/admin/clients", "/admin/stats", "/admin/settings", "/admin/outbox", "/admin/photos"]);
   expect(violations).toEqual([]);
 });
+
+test("a clients-only event's description stays private after the event; her own words about it are public", async ({ page }) => {
+  const db = serviceDb();
+  const { data: type } = await db.from("class_types").select("id").eq("kind", "event").limit(1).single();
+  const start = new Date(Date.now() - 86_400_000);
+  const tag = Date.now();
+  const make = (title: string, mins: number, extra: { recap?: string; clients_only: boolean }) => db.from("class_sessions").insert({ class_type_id: type!.id, starts_at: new Date(start.getTime() + mins * 60_000).toISOString(),
+    ends_at: new Date(start.getTime() + 3_600_000).toISOString(), capacity: 5, title: `${title} ${tag}`, description: `Door code for ${title} ${tag}`, ...extra }).select("id").single();
+  const rows = [await make("Private", 0, { clients_only: true }), await make("Told", 1, { clients_only: true, recap: `What a morning ${tag}` }), await make("Open", 2, { clients_only: false })];
+  for (const r of rows) expect(r.error).toBeNull();
+  await page.goto("/events");
+  await expect(page.getByText(`Private ${tag}`, { exact: true })).toBeVisible();
+  await expect(page.getByText(`Door code for Private ${tag}`)).toHaveCount(0);
+  await expect(page.getByText(`What a morning ${tag}`)).toBeVisible();
+  await expect(page.getByText(`Door code for Open ${tag}`)).toBeVisible();
+  await db.from("class_sessions").delete().in("id", rows.map((r) => r.data!.id));
+});

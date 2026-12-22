@@ -4,6 +4,7 @@ import { Checkbox } from "@/components/ui";
 export function EmailChoices({ reminders = true, updates = true, news = false, when = "" }: { reminders?: boolean; updates?: boolean; news?: boolean; when?: string }) {
   return (
     <>
+      <input type="hidden" name="email_choices" value="1" />
       <Checkbox id="reminder_emails" name="reminder_emails" defaultChecked={reminders}>Reminders: before each class{when ? ` (${when} ahead)` : ""} and when my package is ending</Checkbox>
       <Checkbox id="booking_emails" name="booking_emails" defaultChecked={updates}>Booking updates: confirmations and cancellations</Checkbox>
       <Checkbox id="marketing_email" name="marketing_email" defaultChecked={news}>News: new schedules and events</Checkbox>

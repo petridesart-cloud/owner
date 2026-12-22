@@ -31,7 +31,7 @@ export default async function EventsPage() {
   const [state, extras, lockedIds, photos, covers] = await Promise.all([
     viewerSessionState(viewer?.profile.id),
     eventExtras(upcoming.map((e) => e.id)),
-    lockedEventIds(upcoming.map((e) => e.id), viewer?.profile.id),
+    lockedEventIds([...upcoming, ...archive].map((e) => e.id), viewer?.profile.id),
     getMediaIn(archive.map((e) => `event:${e.id}`)),
     getMediaIn(upcoming.map((e) => `event-cover:${e.id}`)),
   ]);
@@ -73,8 +73,8 @@ export default async function EventsPage() {
                   <p className="flex items-center gap-1.5 text-sm text-ink-soft">{longDate(e.starts_at)}{e.location && <><span aria-hidden>·</span><MapPin aria-hidden size={13} />{e.location}</>}</p>
                 </div>
                 {photos.some((p) => p.slot === `event:${e.id}`) && <PhotoStrip photos={photos.filter((p) => p.slot === `event:${e.id}`)} label={e.title ?? "Event"} slides />}
-                {/* Her words after the event, or else the event's description (her note, 9 Nov). */}
-                {(e.recap || e.description) && <p className="mt-3 whitespace-pre-line px-5 text-[0.95rem] leading-relaxed text-ink-soft">{e.recap || e.description}</p>}
+                {/* Her words after the event, or else the event's description (her note, 9 Nov); a clients-only event's description stays with those who could open it. */}
+                {(e.recap || (e.description && !lockedIds.has(e.id))) && <p className="mt-3 whitespace-pre-line px-5 text-[0.95rem] leading-relaxed text-ink-soft">{e.recap || e.description}</p>}
               </li>
             ))}
           </ul>

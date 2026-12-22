@@ -461,3 +461,13 @@ describe("settings form and action arguments (WP13: A-065, A-066)", () => {
     assert.ok(!parse(payMethod, "paypal").ok);
   });
 });
+
+describe("email switches from a form (review, 23 Dec)", () => {
+  const form = (o: Record<string, string>) => { const f = new FormData(); for (const [k, v] of Object.entries(o)) f.set(k, v); return f; };
+  test("a page opened before the switches existed never turns anything off", async () => {
+    const { emailChoices } = await import("../src/lib/email-choices");
+    assert.deepEqual(emailChoices(form({ email: "a@example.com", marketing_email: "on" })), {});
+    assert.deepEqual(emailChoices(form({ email_choices: "1", reminder_emails: "on" })), { reminder_emails: true, booking_emails: false });
+    assert.deepEqual(emailChoices(form({ email_choices: "1" })), { reminder_emails: false, booking_emails: false });
+  });
+});

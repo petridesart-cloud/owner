@@ -1,6 +1,7 @@
 "use client";
 import { useState, useTransition } from "react";
 import { ActionForm } from "@/components/ActionForm";
+import { ControlledSelect } from "@/components/ControlledSelect";
 import { Button, Field, Notice, inputClass } from "@/components/ui";
 import type { ActionResult } from "@/lib/errors";
 
@@ -49,10 +50,10 @@ function ForPicker({ kinds: initial, create }: { kinds: Kind[]; create: (raw: Re
   return (
     <div className="space-y-3">
       <Field id="offer-for" label="For" hint="Which classes it's for. Clients see one tab per class type on the Packages page.">
-        <select id="offer-for" name="credit_kind" value={value} onChange={(e) => { setValue(e.target.value); setAdded(null); }} className={inputClass}>
+        <ControlledSelect id="offer-for" name="credit_kind" value={value} onChange={(e) => { setValue(e.target.value); setAdded(null); }} className={inputClass}>
           {kinds.map((k) => <option key={k.key} value={k.key}>{k.label}</option>)}
           <option value={NEW}>+ New class type…</option>
-        </select>
+        </ControlledSelect>
       </Field>
       {value === NEW && (
         <NewClassType create={create} onCancel={() => setValue(kinds[0]?.key ?? NEW)}
